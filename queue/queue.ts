@@ -26,6 +26,7 @@ import { psSampler } from './idle-ps.ts'
 export { whoAsked } from './who.ts'
 export { DEFAULT_KIND, isTests, KIND_WORDS, kindSaid, RUN_KINDS, type Kind } from './kinds.ts'
 import { publishedKind, type Kind } from './kinds.ts'
+import { sessionIdOf } from './who.ts'
 /** `lost`: a running run whose process ended without reporting (no exit code, nothing left to wait for). */
 export type State = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'lost'
 
@@ -77,8 +78,20 @@ export interface Ask {
   hold?: string | null
 }
 
-/** Who may act on a run as its own: the person, or a caller with its key or the place token that asked. */
-export type By = { person: true } | { key?: string | null; token?: string | null }
+/**
+ * Who may act on a run as its own: the person, or a caller with its key or the place token that asked,
+ * or one of the same agent session as the shell that asked (`conversation`, `shell`).
+ */
+export type By =
+  | { person: true }
+  | {
+      key?: string | null
+      token?: string | null
+      /** The conversation the HOST says the caller's place token belongs to: never a name the caller sent. */
+      conversation?: string | null
+      /** The session a shell (the CLI, behind its token) says it is: a name, so only the CLI's door passes it. */
+      shell?: string | null
+    }
 
 export interface Run {
   id: string
@@ -175,8 +188,17 @@ function endedAt(file: string): number | null {
 /** Whether `by` may act on the run as its own. */
 function owns(run: Run, by: By): boolean {
   if ('person' in by) return true
-  return !!((by.key && by.key === run.key) || (by.token && run.asker.token && by.token === run.asker.token))
+  if ((by.key && by.key === run.key) || (by.token && run.asker.token && by.token === run.asker.token)) return true
+  /* A run a shell asked for belongs to the session `status` names for it; a person's run, or a hook's, names none. */
+  const session = run.asker.via === 'cli' ? sessionIdOf(run.asker) : null
+  if (!session) return false
+  return by.conversation === session || by.shell === session
 }
+
+/** Why a caller may not cancel a run, and the two ways out (issue #55). */
+export const NOT_YOURS = 'That run is not yours to cancel: only the session that asked for it, or the person on the Queue page, can cancel it. '
+  + 'If a shell command is still waiting on it, stopping that command cancels the run. A run from a shell belongs to the conversation when it was asked with --session '
+  + '(kehikot-queue run --session ID, or KEHIKOT_SESSION_ID in the shell), and then that session can cancel it.'
 
 export const ended = (state: State) => state === 'passed' || state === 'failed' || state === 'cancelled' || state === 'lost'
 
@@ -368,7 +390,7 @@ export class Queue {
   cancel(id: string, by: By): string | null {
     const run = this.#runs.get(id)
     if (!run) return 'There is no such run.'
-    if (!owns(run, by)) return 'That run is not yours to cancel: only the session that asked for it, or the person on the Queue page, can cancel it.'
+    if (!owns(run, by)) return NOT_YOURS
     if (ended(run.state)) return `That run has already ${run.state === 'passed' ? 'passed' : run.state === 'failed' ? 'failed' : run.state === 'lost' ? 'been lost' : 'been cancelled'}.`
     if (run.state === 'running' && run.pid !== null) stopGroup(run.pid)
     /* A held app restart cancelled here: the host is told, and does not restart. */

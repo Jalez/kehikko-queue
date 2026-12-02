@@ -27,7 +27,7 @@ import { refusalFor } from '../bin/waiting.ts'
  *                            run outside the queue either.
  *    GET  /api/queue/follow  ?id=&from=  → one JSON object per line: { run } as it changes, { out } as
  *                            output arrives (from byte `from`), and last { end: run } when it ended.
- *    POST /api/queue/cancel  { id, key }
+ *    POST /api/queue/cancel  { id, key? | place? | session? }: the run's key, or the place token / session name of the shell that asked
  *    POST /api/queue/lease   { argv, cwd, env, keepEnv?, label?, range?, ttlMinutes?, session?, agent?, holder?, sessionPid?, place?, from? }
  *                            → { ok, id, key, port }, or { ok: false, error } when no slot or port is free
  *    GET  /api/queue/lease/follow ?id=&from= → { lease } as it changes, { out }, and last { end: lease }
@@ -203,7 +203,15 @@ export function cliDoor(options: CliDoorOptions): Before {
 
     if (path === '/api/queue/cancel' && request.method === 'POST') {
       const body = await jsonOf(request)
-      const refused = q.cancel(String(body?.id ?? ''), { key: typeof body?.key === 'string' ? body.key : null })
+      /* Another shell of the session that asked (issue #55): by its place token, which the host answers for, or by the session it names. */
+      const token = typeof body?.place === 'string' ? body.place : null
+      const place = token ? await hostPlace(token, options.ask?.() ?? {}) : null
+      const refused = q.cancel(String(body?.id ?? '').slice(0, 64), {
+        key: typeof body?.key === 'string' ? body.key : null,
+        token: place ? token : null,
+        conversation: place?.conversation ?? null,
+        shell: whoOf(body ?? {}).session,
+      })
       return refused ? refuse(400, refused) : Response.json({ ok: true })
     }
 
