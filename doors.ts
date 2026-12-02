@@ -347,7 +347,7 @@ export function tools() {
       name: 'queue_cancel',
       description:
         'Cancel one of YOUR runs, or release one of your dev-server leases: waiting ones never start, a running one (or a leased server) is stopped with its whole process group. Yours is one '
-        + 'asked for by this conversation\'s place, or one whose key (from queue_run) you pass. The person cancels any run on the Queue page.',
+        + 'asked for by this conversation\'s place (a run a shell of this agent session asked for counts), or one whose key (from queue_run) you pass. The person cancels any run on the Queue page.',
       inputSchema: {
         type: 'object',
         properties: { id: { type: 'string', description: 'The run\'s id.' }, key: { type: 'string', description: 'The key queue_run answered, when this conversation has no place.' } },
@@ -467,7 +467,9 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
 
   if (name === 'queue_cancel') {
     if (!id) throw new Error('queue_cancel takes id.')
-    const refused = q.cancel(id, { key: typeof args.key === 'string' ? args.key : null, token })
+    /* The caller's conversation is what the HOST says its place token belongs to; no argument names one (issue #55). */
+    const place = await resolveDoorPlace(query, ASK.options)
+    const refused = q.cancel(id, { key: typeof args.key === 'string' ? args.key : null, token, conversation: place?.conversation ?? null })
     if (refused) throw new Error(refused)
     return `Cancelled ${id}.`
   }

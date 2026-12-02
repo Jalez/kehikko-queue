@@ -48,6 +48,7 @@ kehikot-queue run --preflight 'test -d node_modules' -- bun test
 kehikot-queue run --kind typecheck --session "$SESSION_ID" -- tsc --noEmit
 kehikot-queue lease dev --port-range 5280-5299 -- bun run dev -- --port {port}
 kehikot-queue wait r1a2b3c4
+kehikot-queue cancel r1a2b3c4
 kehikot-queue status
 ```
 
@@ -153,7 +154,7 @@ The command gets no input (a pre-push hook's list of refs on stdin is not passed
 to tell the session that asked, in one line: "Run "unit" failed (exit 1) after 2 min — in /work/x. …".
 Kehikot types it in when the session is idle and the person lets messages wake sessions, so an agent
 can end its turn after queueing and still hear the result.
-- `queue_cancel` — your own runs: those of this conversation's place, or with the key.
+- `queue_cancel` — your own runs: those of this conversation's place, those a shell of this agent session asked for (the host says which session the place is; no argument can name one), or with the key. `kehikot-queue cancel ID` is the shell's side: it cancels only a run its own session asked for. Stopping a shell command that waits on a run cancels the run too; `--session` ties a shell run to the conversation.
 
 `queue_run` and the CLI take `expect: 'fail'` (`--expect fail`) for a run meant to fail, a red test
 written before the fix: its result is then said "failed as expected", or "passed, but it was expected
