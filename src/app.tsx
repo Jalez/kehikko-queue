@@ -86,6 +86,8 @@ export function Screen({
   /* The run whose output the drawer shows: one at a time, by id. */
   const [open, setOpen] = useState<string | null>(null)
   const [jumpSaid, setJumpSaid] = useState<string | null>(null)
+  /* The finished runs past the latest few, unfolded by the person's press; folded again by the next. */
+  const [olderOpen, setOlderOpen] = useState(false)
   /* A chart pressed: the host opens Queue's settings at the setting it draws (`settings.open`, protocol 2.90.0). */
   const openSetting = useCallback(
     async (key: string) => {
@@ -196,7 +198,7 @@ export function Screen({
 
   const waiting = runs.filter((run) => run.state === 'queued')
   const running = runs.filter((run) => run.state === 'running')
-  const finished = runs.filter((run) => run.state !== 'queued' && run.state !== 'running')
+  const finished = finishedShown(runs.filter((run) => run.state !== 'queued' && run.state !== 'running'))
   const leased = (overview?.leases ?? []).filter((lease) => lease.state === 'running')
 
   return (
@@ -261,7 +263,25 @@ export function Screen({
               {(run) => row(run, <Cancel run={run} onCancel={() => void act(api.cancel(run.id))} />)}
             </Group>
             <Leases leases={leased} most={overview?.machine.leasesMost ?? null} compact={level === 'list'} onStop={(id) => void act(api.release(id))} />
-            <Group title="Finished" runs={finished} compact={level === 'list'}>
+            <Group
+              title="Finished"
+              runs={olderOpen ? [...finished.latest, ...finished.older] : finished.latest}
+              count={finished.latest.length + finished.older.length}
+              compact={level === 'list'}
+              more={
+                finished.older.length ? (
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 w-fit rounded-sm px-1 text-left text-xs outline-none focus-visible:ring-[3px]"
+                    aria-expanded={olderOpen}
+                    data-testid="older"
+                    onClick={() => setOlderOpen((was) => !was)}
+                  >
+                    {olderOpen ? 'Fold the older ones' : olderSaid(finished.older.length)}
+                  </button>
+                ) : null
+              }
+            >
               {(run) => row(run)}
             </Group>
             </>
@@ -328,14 +348,51 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
   )
 }
 
-function Group({ title, runs, compact = false, children }: { title: string; runs: RunView[]; compact?: boolean; children: (run: RunView, at: number) => React.ReactNode }) {
+/** How many finished runs are listed before the rest fold into one line. */
+export const FINISHED_SHOWN = 10
+
+/** A finished run that did not pass on its own: failed, or lost on the way. */
+const failing = (run: RunView): boolean => run.state === 'failed' || run.state === 'lost'
+
+/**
+ * The finished runs as the page lists them: the latest `FINISHED_SHOWN`, the failing ones of those first
+ * (each part newest first), and the rest folded, newest first. A failure older than the latest few is
+ * history, not news: it folds with them.
+ */
+export function finishedShown(finished: readonly RunView[], most = FINISHED_SHOWN): { latest: RunView[]; older: RunView[] } {
+  const newest = [...finished].sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0))
+  const latest = newest.slice(0, most)
+  return { latest: [...latest.filter(failing), ...latest.filter((run) => !failing(run))], older: newest.slice(most) }
+}
+
+/** The folded line: "and 42 older". */
+export const olderSaid = (count: number): string => `and ${count} older`
+
+function Group({
+  title,
+  runs,
+  count = runs.length,
+  compact = false,
+  more = null,
+  children,
+}: {
+  title: string
+  runs: RunView[]
+  /** How many the heading says, when some are folded. */
+  count?: number
+  compact?: boolean
+  /** Under the list: the folded rest's line. */
+  more?: React.ReactNode
+  children: (run: RunView, at: number) => React.ReactNode
+}) {
   if (!runs.length) return null
   return (
     <section aria-label={title} className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`}>
       <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-        {title} ({runs.length})
+        {title} ({count})
       </h2>
       <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>{runs.map((run, at) => children(run, at))}</ul>
+      {more}
     </section>
   )
 }

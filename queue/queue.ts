@@ -663,6 +663,9 @@ export class Queue {
   }
 
   #changed(run: Run): void {
+    /* A run that ended may push the oldest past what is kept (`KEPT_FINISHED`, `LOG_DAYS`): pruned now, not
+       only when the queue starts again, so a queue that runs for weeks keeps no more than a fresh one. */
+    if (ended(run.state)) this.#prune()
     this.#save()
     if (this.options.publish && run.project) this.options.publish(run.project, this.resultsFor(run.project))
     for (const waiter of [...this.#waiters]) waiter()
