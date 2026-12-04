@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { latestRuns } from 'kehikot-module-protocol'
 import { readRuns } from 'kehikot-module-protocol/serve'
 
-import { ended, LOST_WHY, Queue, type Ask } from '../queue/queue.ts'
+import { ended, KEPT_FINISHED, LOG_DAYS, LOST_WHY, Queue, type Ask } from '../queue/queue.ts'
 import { runEnv } from '../queue/env.ts'
 import { projectOf, publish } from '../store.ts'
 import { inboxItems } from '../src/inbox.ts'
@@ -322,5 +322,36 @@ describe('a run whose process ended without reporting', () => {
     const second = queue({ dir, most: 1 })
     second.tick()
     expect(second.get(run.id)?.state).toBe('lost')
+  })
+})
+
+describe('what is kept of finished runs', () => {
+  test('a run older than LOG_DAYS goes as the next one ends, not only when the queue starts again', () => {
+    let now = 1_000_000_000
+    const q = queue({ most: 0, clock: () => now })
+    const old = q.enqueue(ask(['true'], { label: 'old' }))
+    expect(q.cancel(old.id, { person: true })).toBeNull()
+    expect(q.get(old.id)?.state).toBe('cancelled')
+    now += LOG_DAYS * 86_400_000 + 60_000
+    const fresh = q.enqueue(ask(['true'], { label: 'fresh' }))
+    expect(q.get(old.id)).toBeDefined()
+    expect(q.cancel(fresh.id, { person: true })).toBeNull()
+    expect(q.get(old.id)).toBeUndefined()
+    expect(q.list().map((one) => one.id)).toEqual([fresh.id])
+  })
+
+  test('no more than KEPT_FINISHED, the newest kept', () => {
+    let now = 1_000_000_000
+    const q = queue({ most: 0, clock: () => now })
+    const ids: string[] = []
+    for (let i = 0; i <= KEPT_FINISHED; i += 1) {
+      now += 1
+      const run = q.enqueue(ask(['true'], { label: `r${i}` }))
+      q.cancel(run.id, { person: true })
+      ids.push(run.id)
+    }
+    expect(q.list()).toHaveLength(KEPT_FINISHED)
+    expect(q.get(ids[0]!)).toBeUndefined()
+    expect(q.get(ids.at(-1)!)).toBeDefined()
   })
 })

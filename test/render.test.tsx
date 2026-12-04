@@ -99,6 +99,36 @@ describe('the Queue page', () => {
     expect(screen.getByTestId('machine').textContent).toContain('12 cores · load 3.2 · at most 2 at once')
   })
 
+  test('finished: the latest ten, failing ones first among them; the rest folded into one line that unfolds on a press', async () => {
+    /* f0 is the newest. f3 and f11 failed; f11 is older than the latest ten. */
+    const runs = Array.from({ length: 14 }, (_, i) =>
+      aRun({ id: `f${i}`, label: `run ${i}`, state: i === 3 || i === 11 ? 'failed' : 'passed', exit: i === 3 || i === 11 ? 1 : 0, finishedAt: 100_000 - i * 1000 }),
+    )
+    const { api } = fakeApi(runs)
+    render(<Screen host={host()} api={api} now={() => 200_000} />)
+    await settle()
+    const finished = screen.getByRole('region', { name: 'Finished' })
+    expect(finished.textContent).toContain('Finished (14)')
+    const listed = () => [...finished.querySelectorAll('li')].map((li) => li.textContent ?? '').map((text) => /run \d+/.exec(text)![0])
+    expect(listed()).toEqual(['run 3', 'run 0', 'run 1', 'run 2', 'run 4', 'run 5', 'run 6', 'run 7', 'run 8', 'run 9'])
+    const older = screen.getByTestId('older')
+    expect(older.textContent).toBe('and 4 older')
+    expect(older.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(older)
+    expect(listed()).toHaveLength(14)
+    expect(listed().slice(10)).toEqual(['run 10', 'run 11', 'run 12', 'run 13'])
+    fireEvent.click(screen.getByTestId('older'))
+    expect(listed()).toHaveLength(10)
+  })
+
+  test('ten finished or fewer: nothing folds', async () => {
+    const { api } = fakeApi(Array.from({ length: 10 }, (_, i) => aRun({ id: `f${i}`, label: `run ${i}`, state: 'passed', exit: 0, finishedAt: 100_000 - i })))
+    render(<Screen host={host()} api={api} now={() => 200_000} />)
+    await settle()
+    expect(screen.queryByTestId('older')).toBeNull()
+    expect(screen.getByRole('region', { name: 'Finished' }).querySelectorAll('li')).toHaveLength(10)
+  })
+
   test('the person cancels and reorders', async () => {
     const runs = [
       aRun({ id: 'w1', label: 'first', state: 'queued', startedAt: null, finishedAt: null, exit: null, position: 1 }),
