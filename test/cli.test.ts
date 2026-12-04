@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { beforeInfo, registryDir } from 'kehikot-module-protocol/serve'
 
 import { autoLabel, detachedLine, exitFor, machineDir, parse, queueDir, where } from '../bin/kehikot-queue.ts'
-import { tellAsker } from '../doors.ts'
+import { noticeFor, notify } from '../doors.ts'
+import { Reports } from '../queue/reports.ts'
 import { cliDoor } from '../queue/cli-door.ts'
 import { cliToken, queueDir as serverQueueDir } from '../queue/machine.ts'
 import { Queue, type Run } from '../queue/queue.ts'
@@ -111,14 +112,16 @@ describe('--detach: queued, and the command returns at once (a shell tool that c
       return { ok: true, data: { outcome: 'sent', id: 1, why: '' } }
     }) as never
     let capacity = most
+    const reports = new Reports({ send: (to, body) => notify(to, body, fake), windowMs: 0 }, noticeFor)
     const q = new Queue({
       dir: join(queueDir, 'state'),
       capacity: () => ({ most: capacity, loadAbove: 100, waitMs: 600_000 }),
       load: () => 0,
       ended: (run, watched) => {
         ended.push(run)
-        void tellAsker(run, watched, fake)
+        reports.ended(run, watched)
       },
+      read: (id) => reports.read(id),
     })
     const timer = setInterval(() => q.tick(), 50)
     const door = cliDoor({ queue: () => q, token: () => token, everyMs: 50, ask: () => ({ fetch: host, keepMs: 0 }) })

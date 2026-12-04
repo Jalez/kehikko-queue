@@ -150,10 +150,19 @@ The command gets no input (a pre-push hook's list of refs on stdin is not passed
   exit code, the times and the end of the output (more of it for a failure). With a `progressToken`
   and a client that takes server-sent events, it sends progress (where the run stands) every 15 s.
 
-**When a run ends and nothing waits on it** (no `queue_wait`, no CLI following it), Queue asks Kehikot
-to tell the session that asked, in one line: "Run "unit" failed (exit 1) after 2 min — in /work/x. …".
-Kehikot types it in when the session is idle and the person lets messages wake sessions, so an agent
-can end its turn after queueing and still hear the result.
+**When a run ends and nobody reads it** (`queue/reports.ts`), Queue asks Kehikot to tell the session
+that asked, in one line: "Run "unit" failed (exit 1) after 2 min — in /work/x. …". Kehikot types it in
+when the session is idle and the person lets messages wake sessions, so an agent can end its turn after
+queueing and still hear the result. Only then:
+
+- A run something waits on when it ends (a `queue_wait`, a CLI following it) is never reported.
+- Any other run's report is held for a minute. Reading the result in that time (`queue_wait`,
+  `queue_status` with its id, `kehikot-queue wait`) takes it back, so a sub-agent that reads its own run
+  puts nothing in its parent's conversation (they share one session).
+- A report goes once, as soon as it is due; every report for the same session due then is one message.
+- A run that ended more than five minutes before it could be told (Queue restarted, Kehikot was away)
+  is not told by itself: such runs are one line, "3 runs finished while you were away: 1 failed,
+  2 passed — queue_status". After half an hour they are dropped.
 - `queue_cancel` — your own runs: those of this conversation's place, those a shell of this agent session asked for (the host says which session the place is; no argument can name one), or with the key. `kehikot-queue cancel ID` is the shell's side: it cancels only a run its own session asked for. Stopping a shell command that waits on a run cancels the run too; `--session` ties a shell run to the conversation.
 
 `queue_run` and the CLI take `expect: 'fail'` (`--expect fail`) for a run meant to fail, a red test
