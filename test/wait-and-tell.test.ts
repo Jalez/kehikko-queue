@@ -7,7 +7,7 @@ import { LIMITS } from 'kehikot-module-protocol'
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
 import { follow, parse } from '../bin/kehikot-queue.ts'
-import { ASK, mcp, noticeFor, progressSaid, span, tellAsker, tools, waitLine, waitSaid, waitTelling } from '../doors.ts'
+import { ASK, mcp, noticeFor, notify, progressSaid, span, tools, waitLine, waitSaid, waitTelling } from '../doors.ts'
 import { cliDoor, TOKEN_HEADER, type CliDoorOptions } from '../queue/cli-door.ts'
 import { checkFolder, hasMiseConfig, nodeModulesSaid, preflightRefusal, signatureOf, untrustedOf } from '../queue/preflight.ts'
 import { Queue, type Ask, type Run } from '../queue/queue.ts'
@@ -173,6 +173,7 @@ describe('queue_run answers how to wait as long as it takes (#27)', () => {
     expect(ran.text).toContain('run_in_background')
     expect(ran.text).toContain(`queue_wait with id ${id}`)
     expect(ran.text).toContain('Kehikot types a one-line notice')
+    expect(ran.text).toContain('Read it yourself and no notice comes.')
     await q.wait(id, 5000)
   })
   test('without a place there is no notice to promise', () => {
@@ -326,26 +327,25 @@ describe('telling the session that asked (protocol 2.54.0)', () => {
     expect(span(38_000)).toBe('38 s')
     expect(span(120_000)).toBe('2 min')
   })
-  test('asks the host to notify the asker’s token; skips when watched or unplaced', async () => {
+  test('asks the host to notify the asker’s token, as a report', async () => {
     const asked: Array<{ method: string; params: Record<string, unknown> }> = []
     const fake = (async (method: string, params: Record<string, unknown>) => {
       asked.push({ method, params })
       return { ok: true, data: { outcome: 'sent', id: 1, why: '' } }
     }) as never
-    expect(await tellAsker(ranRun(), false, fake)).toBe('told')
+    expect(await notify(PLACE, noticeFor(ranRun()), fake)).toBe('told')
     expect(asked[0]).toMatchObject({ method: 'messages.notify', params: { token: PLACE, kind: 'report' } })
     expect(String(asked[0]!.params.body)).toContain('passed (exit 0)')
-    expect(await tellAsker(ranRun(), true, fake)).toBe('skipped')
-    expect(await tellAsker(ranRun({ asker: { via: 'cli', said: 'a shell', token: null, conversation: null } }), false, fake)).toBe('skipped')
-    expect(asked).toHaveLength(1)
+    const declined = (async () => ({ ok: true, data: { outcome: 'declined', id: null, why: 'too many' } })) as never
+    expect(await notify(PLACE, 'x', declined)).toBe('refused')
   })
-  test('a host too old, or none, is quiet', async () => {
+  test('a host too old is gone; none at all is refused, and neither throws', async () => {
     const old = (async () => ({ ok: false, why: 'too old', declined: 'host-too-old' })) as never
-    expect(await tellAsker(ranRun(), false, old)).toBe('refused')
+    expect(await notify(PLACE, 'x', old)).toBe('gone')
     const throws = (async () => {
       throw new Error('boom')
     }) as never
-    expect(await tellAsker(ranRun(), false, throws)).toBe('refused')
+    expect(await notify(PLACE, 'x', throws)).toBe('refused')
   })
 })
 

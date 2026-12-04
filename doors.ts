@@ -35,6 +35,7 @@ import { idleSaid } from './queue/idle.ts'
 import { refusalFor } from './bin/waiting.ts'
 import { checkFolder, preflightRefusal, wouldFail } from './queue/preflight.ts'
 import { servicesFor } from './queue/service.ts'
+import { Reports, type Told } from './queue/reports.ts'
 
 /**
  * Every door but the page, as one function (`answer`), plus the queue they all share. The CLI's own
@@ -97,7 +98,8 @@ export function queue(): Queue {
     },
     ...toldOf(() => held, loadNow),
     tickMs: 5000,
-    ended: (run, watched) => void tellAsker(run, watched),
+    ended: (run, watched) => reports.ended(run, watched),
+    read: (id) => reports.read(id),
     /* An app restart the host asked to have held (protocol 2.110.0): its turn, or its cancel, told to the host. */
     release: async (token, go) => {
       const said = await askHost('restart.release', { token, go }, { module: ID })
@@ -166,20 +168,19 @@ export function noticeFor(run: Pick<Run, 'id' | 'label' | 'state' | 'exit' | 'wh
   return `${head}${why.length > room ? `${why.slice(0, Math.max(0, room - 1))}…` : why}${tail}`
 }
 
-/**
- * Tell the session that asked how its run came out, when nobody is waiting on it (a `queue_wait`, a
- * CLI following it): Kehikot types it in for an idle session. Only for a run asked with a place token,
- * and only through a host from 2.54.0; anything else is skipped quietly. Never throws.
- */
-export async function tellAsker(run: Run, watched: boolean, ask: typeof askHost = askHost): Promise<'told' | 'skipped' | 'refused'> {
-  if (watched || !run.asker.token) return 'skipped'
+/** Send one report to the session with this place token (`messages.notify`). Never throws. */
+export async function notify(token: string, body: string, ask: typeof askHost = askHost): Promise<Told> {
   try {
-    const said = await ask('messages.notify', { token: run.asker.token, body: noticeFor(run), kind: 'report' }, { module: ID })
-    return said.ok && said.data.outcome === 'sent' ? 'told' : 'refused'
+    const said = await ask('messages.notify', { token, body, kind: 'report' }, { module: ID })
+    if (said.ok) return said.data.outcome === 'sent' ? 'told' : 'refused'
+    return said.declined === 'host-too-old' ? 'gone' : 'refused'
   } catch {
     return 'refused'
   }
 }
+
+/** The reports of this process: held for a while, taken back when read, gathered per session (`queue/reports.ts`). */
+export const reports = new Reports({ send: (token, body) => notify(token, body) }, noticeFor)
 
 /** The page's streams: the queue, and one run's output (`live.ts`). In `vite.config.ts` and `serve.ts` both. */
 export const stream = makeStream(
@@ -410,7 +411,7 @@ export function waitSaid(id: string, placed: boolean): string[] {
     `To wait for it as long as it takes, run this as a background shell command (Claude Code: Bash with run_in_background: true): ${waitLine(id)}`
     + ' — it prints the run\'s output and exits with its exit code, and you are woken when it exits. Or call queue_wait with id '
     + `${id} (at most 30 min a call; call it again while it is not finished).`,
-    placed ? 'If nothing is waiting on it when it ends, Kehikot types a one-line notice of its result into this session (when your person lets messages wake sessions), so you may end your turn.' : '',
+    placed ? 'If nobody reads its result within a minute of its end (queue_wait, queue_status with its id), Kehikot types a one-line notice of it into this session (when your person lets messages wake sessions), so you may end your turn. Read it yourself and no notice comes.' : '',
   ].filter(Boolean)
 }
 
@@ -427,6 +428,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
       }
       const run = q.get(id)
       if (!run) throw new Error(`There is no run ${id}. queue_status without id lists them.`)
+      if (ended(run.state)) q.read(id)
       return runSaid(q.view(run))
     }
     const all = q.list()

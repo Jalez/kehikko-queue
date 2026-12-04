@@ -172,6 +172,8 @@ export interface QueueOptions {
    * (`watch`: a `queue_wait`, a CLI following it). Not told for a run its own asker cancelled.
    */
   ended?(run: Run, watched: boolean): void
+  /** Told when somebody reads a run's result or starts waiting on it (`watch`, `read`): a report held for it is not needed. */
+  read?(id: string): void
 }
 
 const newId = () => `r${Date.now().toString(36)}${randomBytes(3).toString('hex')}`
@@ -481,6 +483,7 @@ export class Queue {
   /** Say that someone waits on this run until the returned function is called: its end is then not news (`ended`). */
   watch(id: string): () => void {
     this.#watched.set(id, (this.#watched.get(id) ?? 0) + 1)
+    this.read(id)
     let done = false
     return () => {
       if (done) return
@@ -488,6 +491,15 @@ export class Queue {
       const left = (this.#watched.get(id) ?? 1) - 1
       if (left > 0) this.#watched.set(id, left)
       else this.#watched.delete(id)
+    }
+  }
+
+  /** Somebody read how this run came out (`queue_status` with its id): its end is no longer news to tell. */
+  read(id: string): void {
+    try {
+      this.options.read?.(id)
+    } catch {
+      /* Telling is a courtesy: it never stops the queue. */
     }
   }
 

@@ -35,7 +35,7 @@ export const HELP = {
         'queue_run puts a command in the queue and answers at once with its id; queue_wait waits for the result, and queue_status shows the queue or one run.',
         'queue_cancel cancels the runs of the agent’s own conversation, never another’s.',
         'queue_lease runs a dev server in a leased slot on a free port; it stops when released, when its time runs out, or when its session ends.',
-        'When a run ends and nothing waits on it, the session that asked is told the result in one line.',
+        'When a run ends and nobody reads its result within a minute, the session that asked is told it in one line; several at once are one message.',
         'On a kehikko Queue is on, an agent’s heavy commands (and its subagents’) go through the queue on their own, and its dev servers into a leased slot; one test file runs at once. KEHIKOT_DIRECT=1 in front of a command runs it directly.',
         'The /queue skill asks an agent to run this work’s tests, a build or another heavy command through the queue and report.',
       ],
@@ -124,7 +124,7 @@ export const DECLARED: Manifest = manifestSchema.parse({
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
     /* Only what is called. activity:report for `activity.set`: every run of the last day is in the Inbox, quietly: nothing needs the person.
        view:navigate for `view.goto`: the jump-into button on a run.
-       agents:message for `messages.notify` (protocol 2.54.0): a run's result told to the session that asked, when nothing waits on it.
+       agents:message for `messages.notify` (protocol 2.54.0): a run's result told to the session that asked, when nobody read it (`queue/reports.ts`).
        state:keep for `state.set` (protocol 2.70.0): the kept view, the list's scroll position given back on the next greeting.
        app:restart for `restart.release` (protocol 2.110.0): an app restart the host asked to have held goes when its turn comes, or is called off when the person cancels it here.
        The header declares nothing, so no item's value is kept or pressed back. */
