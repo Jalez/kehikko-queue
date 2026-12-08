@@ -163,7 +163,7 @@ queueing and still hear the result. Only then:
 - A run that ended more than five minutes before it could be told (Queue restarted, Kehikot was away)
   is not told by itself: such runs are one line, "3 runs finished while you were away: 1 failed,
   2 passed — queue_status". After half an hour they are dropped.
-- `queue_cancel` — your own runs: those of this conversation's place, those a shell of this agent session asked for (the host says which session the place is; no argument can name one), or with the key. `kehikot-queue cancel ID` is the shell's side: it cancels only a run its own session asked for. Stopping a shell command that waits on a run cancels the run too; `--session` ties a shell run to the conversation.
+- `queue_cancel` — any run. Your own needs nothing more: those of this conversation's place, those a shell of this agent session asked for (the host says which session the place is; no argument can name one), or with the key. Anyone else's (another session's, a hook's, the person's) needs a `reason`, and is refused without one; the run keeps who cancelled it (session and place, as the host names them) and why, and the session that asked reads "Cancelled by session … in …: <reason>" in `queue_wait`, `queue_status` and its report. One rule for every caller (issue #60). `kehikot-queue cancel [--reason TEXT] ID` is the shell's side, under the same rule. Stopping a shell command that waits on a run cancels the run too; `--session` ties a shell run to the conversation.
 
 `queue_run` and the CLI take `expect: 'fail'` (`--expect fail`) for a run meant to fail, a red test
 written before the fix: its result is then said "failed as expected", or "passed, but it was expected
@@ -206,16 +206,20 @@ This module runs commands, so its doors are strict. It never runs anything it wa
 
 A run that is **running** when Queue stops (an update restarts it) carries on in its own process
 group, and is picked up again at the next start with its exit code. A run still **waiting** then
-keeps its place when an agent asked for it (`queue_run`: its environment is this module's own, made
-again); one a shell asked for is cancelled, because its environment was only in memory, and the CLI
-waiting on it asks for it again in the Queue that came back (at most three times; then it runs it
-directly).
+keeps its place in line, whoever asked: its environment was only in memory and is never written
+down, so it is given this module's own (the person's login environment, less secrets), as an agent's
+run always is. A CLI still waiting on it follows it in the Queue that came back.
 
 **An app restart can wait for the queue.** When Kehikot restarts to update, it asks Queue to hold
 the restart behind the runs ahead of it (protocol 2.110.0, `work.queue` `hold`). It shows here as a
 run of its own, "app restart": the runs ahead go first, nothing behind it starts (the restart would
 cut it off), and when nothing is running it tells Kehikot to go. Cancel it here and Kehikot does not
-restart. Nothing running or waiting: Kehikot restarts at once.
+restart. Nothing running or waiting: Kehikot restarts at once. Its line, and the line of every run
+behind it, names the runs it waits for, so whoever reads it knows what to cancel.
+
+**Nothing waits on a sleeping run.** A run whose processes have used almost no CPU for the idle
+threshold (5 minutes) frees its slot by itself, whatever waits for it: it is stopped with its process
+group, says "Stopped: idle in its slot for N min", and its session is told.
 
 ## Development
 

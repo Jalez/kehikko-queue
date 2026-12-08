@@ -37,9 +37,15 @@ export interface Waiting {
   kind?: string
 }
 
-/** What is running, as far as the schedule needs: its kind. */
+/** What is running, as far as the schedule needs: its kind; and, for what an app restart waits on, its name and idleness. */
 export interface Running {
   kind: string
+  id?: string
+  label?: string
+  /** Since when its processes have used almost no CPU (`queue/idle.ts`), or null while it works. */
+  quietSince?: number | null
+  /** When the queue stops it as idle in its slot (`quietSince` plus the idle threshold), if it stays quiet; null while it works. */
+  idleAt?: number | null
 }
 
 export const KIND_PRIORITY: Record<string, number> = { push: 0, verify: 1, build: 1, task: 1, review: 1, other: 1, typecheck: 1, e2e: 1, restart: 1 }
@@ -81,14 +87,17 @@ export const RESTART_KIND = 'restart'
 /**
  * An app restart waiting in the queue is a barrier (protocol 2.110.0): the runs ahead of it go as
  * ever, nothing behind it starts (the restart would cut it off), and it goes itself once nothing is
- * running and nothing is ahead of it, whatever the load (it runs nothing).
+ * ahead of it and nothing is running, whatever the load (it runs nothing). It never waits on a
+ * sleeping run: the queue stops a run idle in its slot whatever waits (issue #60, `queue/queue.ts`).
  */
 export function decide(waiting: readonly Waiting[], running: number | readonly Running[], load: number, now: number, capacity: Capacity): Decision {
   const runs = asRuns(running)
   if (!waiting.length) return { start: null, why: 'Nothing is waiting.' }
   const order = ordered(waiting)
+  /* The app restart has gone: nothing starts for it to cut off. */
+  if (runs.some((one) => one.kind === RESTART_KIND)) return { start: null, why: 'Kehikot is restarting.' }
   const barrier = order.findIndex((one) => one.kind === RESTART_KIND)
-  if (barrier === 0) return runs.length === 0 ? { start: order[0]!.id, overdue: false } : { start: null, why: `The app restart waits for the ${runs.length === 1 ? 'run' : `${runs.length} runs`} running to finish.` }
+  if (barrier === 0) return runs.length === 0 ? { start: order[0]!.id, overdue: false } : { start: null, why: `The app restart waits for ${restartWaitsOn(runs, 0, now)} to finish.` }
   if (barrier > 0) waiting = order.slice(0, barrier)
   if (runs.length >= capacity.most) return { start: null, why: `${runs.length} running, and ${capacity.most} at once is the most.` }
   const queue = ordered(waiting).filter((one) => !full(one, runs, capacity))
@@ -113,9 +122,10 @@ export function waitingSaid(id: string, waiting: readonly Waiting[], running: nu
   const barrier = queue.findIndex((one) => one.kind === RESTART_KIND)
   if (me.kind === RESTART_KIND) {
     const before = at + runs.length
-    return before === 0 ? `${ahead}: restarts Kehikot now.` : `${ahead}: restarts Kehikot when the ${before === 1 ? 'run' : `${before} runs`} ahead of it ${before === 1 ? 'finishes' : 'finish'}.`
+    return before === 0 ? `${ahead}: restarts Kehikot now.` : `${ahead}: restarts Kehikot when ${restartWaitsOn(runs, at, now)} ${before === 1 ? 'finishes' : 'finish'}.`
   }
-  if (barrier >= 0 && at > barrier) return `${ahead}: waits behind the app restart, which would cut it off.`
+  /* Behind a restart that is itself waiting: said is what everything is behind, by name (issue #60). */
+  if (barrier >= 0 && at > barrier) return `${ahead}: waits behind the app restart, which would cut it off; the restart waits for ${restartWaitsOn(runs, barrier, now)}.`
   if (runs.length >= capacity.most) return `${ahead}: waiting for one of the ${runs.length} running to finish (${capacity.most} at once).`
   const room = kindRoom(me.kind, runs, capacity)
   if (room && room.now >= room.most) {
@@ -127,6 +137,26 @@ export function waitingSaid(id: string, waiting: readonly Waiting[], running: nu
     return `${ahead}: the machine's load is ${load.toFixed(1)}, above ${capacity.loadAbove.toFixed(1)}; starts when it falls, or in ${minutes(anyway)} anyway.`
   }
   return `${ahead}.`
+}
+
+/** The most running runs an app restart's line names; the rest are counted. */
+const NAMED_MOST = 3
+
+/**
+ * What an app restart waits for, by name, so whoever reads it knows what to cancel (issue #60):
+ * `"bun run db:migrate" (r1a2b3), quiet for 3 min (stopped in 2 minutes if it stays idle)`, and
+ * the waiting runs ahead of it counted.
+ */
+export function restartWaitsOn(running: readonly Running[], waitingAhead: number, now: number): string {
+  const named = running.slice(0, NAMED_MOST).map((one) => {
+    const name = `${one.label ? JSON.stringify(one.label) : 'a run'}${one.id ? ` (${one.id})` : ''}`
+    if (typeof one.quietSince !== 'number' || typeof one.idleAt !== 'number') return name
+    return `${name}, quiet for ${Math.max(1, Math.round((now - one.quietSince) / 60_000))} min (stopped in ${minutes(one.idleAt - now)} if it stays idle)`
+  })
+  if (running.length > NAMED_MOST) named.push(`${running.length - NAMED_MOST} more running`)
+  if (waitingAhead > 0) named.push(`the ${waitingAhead === 1 ? 'run' : `${waitingAhead} runs`} waiting ahead of it`)
+  if (!named.length) return 'nothing'
+  return named.length === 1 ? named[0]! : `${named.slice(0, -1).join('; ')} and ${named.at(-1)}`
 }
 
 function ordinal(n: number): string {

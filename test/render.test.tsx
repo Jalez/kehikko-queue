@@ -310,7 +310,7 @@ describe('a queue out of reach is never drawn as zero (issue #47)', () => {
 describe('a run that holds its slot doing nothing says so (issue #48)', () => {
   test('flagged on its row and its line, with the way out; a busy run says nothing', async () => {
     const runs = [
-      aRun({ id: 'i1', state: 'running', finishedAt: null, exit: null, label: 'waits', idleSince: 5000 - 9 * 60_000 }),
+      aRun({ id: 'i1', state: 'running', finishedAt: null, exit: null, label: 'waits', idleSince: 5000 - 2 * 60_000 }),
       aRun({ id: 'b1', state: 'running', finishedAt: null, exit: null, label: 'works' }),
     ]
     render(<Screen host={host()} api={fakeApi(runs).api} now={() => 5000} />)
@@ -318,8 +318,8 @@ describe('a run that holds its slot doing nothing says so (issue #48)', () => {
     const flagged = screen.getAllByTestId('idle')
     expect(flagged).toHaveLength(1)
     expect(flagged[0]!.textContent).toContain('Idle in its slot')
-    expect(flagged[0]!.textContent).toContain('9 min')
-    expect(flagged[0]!.textContent).toContain('Cancel it')
+    expect(flagged[0]!.textContent).toContain('2 min')
+    expect(flagged[0]!.textContent).toContain('the queue stops it')
     expect(screen.getByRole('region', { name: 'Running' }).querySelector('li[data-run="b1"]')!.textContent).not.toContain('Idle')
   })
   test('a server that does not know idleSince (an older one) flags nothing', async () => {

@@ -288,6 +288,6 @@ describe('kehikot-queue cancel', () => {
 
   test('the usage line lists it', async () => {
     const got = await cli([], {})
-    expect(got.err).toContain('kehikot-queue cancel [--session ID] ID')
+    expect(got.err).toContain('kehikot-queue cancel [--session ID] [--reason TEXT] ID')
   })
 })

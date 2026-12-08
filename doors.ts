@@ -24,7 +24,7 @@ import { loadMoved, makeStream, runsChanged, waitingMoved } from './live.ts'
 import { Strain } from './queue/strain.ts'
 import { logFile } from './queue/runner.ts'
 import { cliToken, logsDir, queueDir } from './queue/machine.ts'
-import { askedSaid } from './queue/who.ts'
+import { askedSaid, placeSaid } from './queue/who.ts'
 import { ended, Queue, RUN_KINDS, type Asker, type Run, type RunView } from './queue/queue.ts'
 import { minutes, type Move } from './queue/schedule.ts'
 import { SETTINGS, capacityOf, cores, leasesOf, loadNow, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
@@ -106,8 +106,7 @@ export function queue(): Queue {
       if (!said.ok) return said.why
       return said.data.outcome === 'unknown' ? (said.data.why || 'Kehikot holds no such restart any more.') : null
     },
-    /* An agent's run is given this module's own environment (`agentEnv`), so it can be given it again after a restart. */
-    restoreEnv: (run) => (run.asker.via === 'mcp' ? agentEnv() : null),
+    restoreEnv: restoreEnvOf,
   })
   return held
 }
@@ -347,11 +346,18 @@ export function tools() {
     {
       name: 'queue_cancel',
       description:
-        'Cancel one of YOUR runs, or release one of your dev-server leases: waiting ones never start, a running one (or a leased server) is stopped with its whole process group. Yours is one '
-        + 'asked for by this conversation\'s place (a run a shell of this agent session asked for counts), or one whose key (from queue_run) you pass. The person cancels any run on the Queue page.',
+        'Cancel any run, or release one of your dev-server leases: a waiting run never starts, a running one (or a leased server) is stopped with its whole process group. '
+        + 'Your own run needs nothing more: one asked for by this conversation\'s place (a run a shell of this agent session asked for counts), or one whose key (from queue_run) you pass. '
+        + 'A run somebody else asked for (another session, a hook, the person) needs a reason, and is refused without one: the run then keeps who cancelled it (your session and place) and why, '
+        + 'and the session that asked reads "Cancelled by <you>: <reason>" when it waits on it or reads its status. Cancel another\'s run only when it holds up the queue (idle in its slot, stuck) '
+        + 'or your person asked you to.',
       inputSchema: {
         type: 'object',
-        properties: { id: { type: 'string', description: 'The run\'s id.' }, key: { type: 'string', description: 'The key queue_run answered, when this conversation has no place.' } },
+        properties: {
+          id: { type: 'string', description: 'The run\'s id.' },
+          key: { type: 'string', description: 'The key queue_run answered, when this conversation has no place.' },
+          reason: { type: 'string', description: 'Why you cancel it, in a sentence the session that asked will read. Needed for a run that is not yours.' },
+        },
         required: ['id'],
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -362,7 +368,7 @@ export function tools() {
 /** Who an MCP call is, from its place: the words a person reads, and the token it can be known by again. */
 export function mcpAsker(place: DoorPlace | null, token: string | null): Asker {
   if (!place) return { via: 'mcp', said: 'an agent session with no place', token: null, conversation: null }
-  const where = `${place.projectName ?? place.project}${place.epic ? ` › ${place.epic}` : ''}${place.kehikko?.name ? ` on "${place.kehikko.name}"` : ''}`
+  const where = placeSaid(place)
   return {
     via: 'mcp',
     said: `an agent session${place.conversation ? ` (${place.conversation.slice(0, 8)})` : ''} in ${where}`,
@@ -380,6 +386,14 @@ export function agentEnv(env: Record<string, string | undefined> = process.env):
   const made = runEnv(personEnv(env), [], true)
   return 'env' in made ? made.env : {}
 }
+
+/**
+ * The environment a run still WAITING when this module restarted is given (issue #60): this module's
+ * own, as an agent's run always gets (`agentEnv`), whoever asked — so every waiting run keeps its place
+ * in line. A shell's own environment was only in memory and is never written down; its run gets the
+ * person's login environment instead of being dropped with "Ask for it again".
+ */
+export const restoreEnvOf = (_run: Run): Record<string, string> => agentEnv()
 
 /** How often a waiting `queue_wait` says how it stands, in ms. */
 export const PROGRESS_EVERY_MS = 15_000
@@ -440,7 +454,10 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const part = (title: string, runs: RunView[]) => `${title} (${runs.length}):${runs.length ? `\n${runs.map(runSaid).join('\n')}` : ' none.'}`
     const leased = leases().list().filter((one) => one.state === 'running')
     const servers = `Dev servers (${leased.length} of ${leasesOf(valuesOf(DIR))}):${leased.length ? `\n${leased.map((one) => leaseSaid(one)).join('\n')}` : ' none.'}`
-    return [head, part('Waiting', waiting), part('Running', running), servers, part('Finished lately', finished)].join('\n\n')
+    /* A restart waiting holds the line: what it waits on, by name, comes first (issue #60). */
+    const restart = waiting.find((run) => run.kind === 'restart')
+    const held = restart ? `Everything after the app restart waits for it. ${restart.waiting ?? ''}`.trim() : ''
+    return [head, held, part('Waiting', waiting), part('Running', running), servers, part('Finished lately', finished)].filter(Boolean).join('\n\n')
   }
 
   if (name === 'queue_wait') {
@@ -471,9 +488,16 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     if (!id) throw new Error('queue_cancel takes id.')
     /* The caller's conversation is what the HOST says its place token belongs to; no argument names one (issue #55). */
     const place = await resolveDoorPlace(query, ASK.options)
-    const refused = q.cancel(id, { key: typeof args.key === 'string' ? args.key : null, token, conversation: place?.conversation ?? null })
+    const refused = q.cancel(id, {
+      key: typeof args.key === 'string' ? args.key : null,
+      token,
+      conversation: place?.conversation ?? null,
+      place: place ? placeSaid(place) : null,
+      reason: typeof args.reason === 'string' ? args.reason : null,
+    })
     if (refused) throw new Error(refused)
-    return `Cancelled ${id}.`
+    const run = q.get(id)
+    return `Cancelled ${id}.${run?.cancelledBy ? ` ${run.why} The session that asked for it is told.` : ''}`
   }
 
   /* 0.6.0's tool, gone with the Inbox asking about results. A session that still calls it is told so, not refused. */

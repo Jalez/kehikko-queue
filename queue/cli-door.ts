@@ -6,6 +6,7 @@ import { originFromCwd, originFromPlace } from './origin-find.ts'
 import { checkFolder, preflightRefusal, wouldFail } from './preflight.ts'
 import { ended, type Asker, type Queue } from './queue.ts'
 import { rangeOf, TTL_DEFAULT_MS, type Leases } from './leases.ts'
+import { placeSaid } from './who.ts'
 import { projectOf } from '../store.ts'
 import { refusalFor } from '../bin/waiting.ts'
 
@@ -27,7 +28,8 @@ import { refusalFor } from '../bin/waiting.ts'
  *                            run outside the queue either.
  *    GET  /api/queue/follow  ?id=&from=  → one JSON object per line: { run } as it changes, { out } as
  *                            output arrives (from byte `from`), and last { end: run } when it ended.
- *    POST /api/queue/cancel  { id, key? | place? | session? }: the run's key, or the place token / session name of the shell that asked
+ *    POST /api/queue/cancel  { id, key? | place? | session?, reason? }: the run's key, or the place token / session name of the shell that asked;
+ *                            any other run with a reason, kept on it with that session and place (issue #60)
  *    POST /api/queue/lease   { argv, cwd, env, keepEnv?, label?, range?, ttlMinutes?, session?, agent?, holder?, sessionPid?, place?, from? }
  *                            → { ok, id, key, port }, or { ok: false, error } when no slot or port is free
  *    GET  /api/queue/lease/follow ?id=&from= → { lease } as it changes, { out }, and last { end: lease }
@@ -211,6 +213,8 @@ export function cliDoor(options: CliDoorOptions): Before {
         token: place ? token : null,
         conversation: place?.conversation ?? null,
         shell: whoOf(body ?? {}).session,
+        place: place ? placeSaid(place) : null,
+        reason: typeof body?.reason === 'string' ? body.reason : null,
       })
       return refused ? refuse(400, refused) : Response.json({ ok: true })
     }

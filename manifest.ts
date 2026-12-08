@@ -33,7 +33,7 @@ export const HELP = {
       title: 'What agents can do',
       points: [
         'queue_run puts a command in the queue and answers at once with its id; queue_wait waits for the result, and queue_status shows the queue or one run.',
-        'queue_cancel cancels the runs of the agent’s own conversation, never another’s.',
+        'queue_cancel cancels the agent’s own runs, and another’s run only with a reason: the run keeps who cancelled it and why, and the session that asked is told.',
         'queue_lease runs a dev server in a leased slot on a free port; it stops when released, when its time runs out, or when its session ends.',
         'When a run ends and nobody reads its result within a minute, the session that asked is told it in one line; several at once are one message.',
         'On a kehikko Queue is on, an agent’s heavy commands (and its subagents’) go through the queue on their own, and its dev servers into a leased slot; one test file runs at once. KEHIKOT_DIRECT=1 in front of a command runs it directly.',
