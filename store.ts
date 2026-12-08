@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { KEHIKOT_DIR, moduleDir, type RunResult } from 'kehikot-module-protocol'
-import { adoptRootFolder, projectOnTree, writeRuns } from 'kehikot-module-protocol/serve'
+import { KEHIKOT_DIR, type RunResult } from 'kehikot-module-protocol'
+import { rootModuleSpace, writeRuns } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 
@@ -18,9 +18,9 @@ import { ID } from './manifest.ts'
  * `.gitignore` of its own, because a run result is this machine's news and not the project's history.
  *
  * Runs are the whole project's, so once the host has moved the project's `.kehikot` to the tree of
- * spaces (`projectOnTree`) they are Root's: `.kehikot/modules/queue/`. The flat folder moves there on
- * the first publish after that, once and whole (`adoptRootFolder`, switched by `moved.json`), and is
- * kept untouched for the person to remove (`rootSpace`).
+ * spaces they are Root's: `.kehikot/modules/queue/`. The flat folder moves there on the first publish
+ * after that, once and whole, switched by `moved.json`, and is kept untouched for the person to remove:
+ * the protocol's `rootModuleSpace`, one call.
  */
 export const RUNS_IGNORE = '# Runs queued on this computer: not the project\'s history.\nruns.json\nruns.json.*\n'
 
@@ -74,25 +74,14 @@ export function projectOf(cwd: string): string | null {
 export function publish(projectPath: string, runs: readonly RunResult[]): string | null {
   try {
     if (!isProject(projectPath)) return null
-    const space = rootSpace(projectPath)
-    if (typeof space === 'string') return space
-    writeRuns(projectPath, ID, runs, space ? { space } : {})
-    const dir = moduleDir(projectPath, ID, space)
-    const ignore = dir ? join(dir, '.gitignore') : null
-    if (ignore && (!existsSync(ignore) || readFileSync(ignore, 'utf8') !== RUNS_IGNORE)) writeFileSync(ignore, RUNS_IGNORE)
+    const at = rootModuleSpace(projectPath, ID)
+    if (at === null) return null
+    if ('refused' in at) return at.refused
+    writeRuns(projectPath, ID, runs, { space: at.space })
+    const ignore = join(at.dir, '.gitignore')
+    if (!existsSync(ignore) || readFileSync(ignore, 'utf8') !== RUNS_IGNORE) writeFileSync(ignore, RUNS_IGNORE)
     return null
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
 }
-
-/**
- * Where this module's folder is in a project: Root's in the tree (`[]`) once the host has moved the project,
- * the flat folder before that (`undefined`), or why the flat folder could not be moved in (nothing is written).
- */
-export function rootSpace(projectPath: string): [] | undefined | string {
-  if (!projectOnTree(projectPath)) return undefined
-  const adopted = adoptRootFolder(projectPath, ID)
-  return adopted.outcome === 'refused' ? adopted.why : []
-}
-

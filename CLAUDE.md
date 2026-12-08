@@ -41,8 +41,8 @@ what follows is how THIS repository is built, and the rules a change here keeps.
   `test/storage-boundary.test.ts` and Kehikot's `check:storage` both fail on it.
 - **The tree of spaces.** Runs are the whole project's, so once the host has moved
   a project to the tree (`projectOnTree`) they are Root's, `.kehikot/modules/queue/`
-  (`rootSpace` in `store.ts`). The flat `.kehikot/queue/` moves in once and whole
-  with `adoptRootFolder`, switched by `moved.json`, the old folder kept.
+  (the protocol's `rootModuleSpace`, in `publish`). The flat `.kehikot/queue/` moves in
+  once and whole, switched by `moved.json`, the old folder kept.
 - **The header is the host's to draw.** Declare items (`src/header.ts`), handle
   presses in one handler, own all the state, and declare the whole list again on
   every change. It is one row at 380, 280 and 200 pixels: short labels (`LABEL_FIT`).

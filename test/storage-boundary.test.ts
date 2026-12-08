@@ -46,7 +46,8 @@ describe('the storage boundary', () => {
 
   test('the store builds its path with the protocol\'s helpers', () => {
     const store = readFileSync(join(ROOT, 'store.ts'), 'utf8')
-    expect(store).toMatch(/\bmoduleDir\b/)
+    /* The folder is the protocol's (`rootModuleSpace`, which builds it with `moduleDir`). */
+    expect(store).toMatch(/\brootModuleSpace\b/)
     /* The runs file itself is joined by the protocol's own writer (`writeRuns`, which uses `moduleFile`). */
     expect(store).toMatch(/\bwriteRuns\b/)
   })
