@@ -374,6 +374,7 @@ export function mcpAsker(place: DoorPlace | null, token: string | null): Asker {
     said: `an agent session${place.conversation ? ` (${place.conversation.slice(0, 8)})` : ''} in ${where}`,
     token,
     conversation: place.conversation ?? null,
+    address: place.address ?? null,
   }
 }
 
