@@ -189,9 +189,12 @@ This module runs commands, so its doors are strict. It never runs anything it wa
 
 ## Data
 
-- `<project>/.kehikot/queue/runs.json`: the project's runs as run results (the protocol's
-  `runs.json`), with a `.gitignore` beside it. Written only into a folder that is already a Kehikot
-  project.
+- `<project>/.kehikot/modules/queue/runs.json` (Root's, in a project Kehikot keeps as a tree of
+  spaces): the project's runs as run results (the protocol's `runs.json`), with a `.gitignore` and
+  `moved.json` (what moved in from the flat folder) beside it. Written only into a folder that is
+  already a Kehikot project.
+- `<project>/.kehikot/queue/runs.json`: the same, before the project moved to the tree of spaces;
+  kept after the move, untouched, for the person to remove.
 - `~/Library/Application Support/Kehikot/queue/` on macOS, `$XDG_DATA_HOME/kehikot/queue/` (default
   `~/.local/share/kehikot/queue/`) elsewhere, or `KEHIKOT_QUEUE_DIR`. A Linux install from 0.4.0 or
   earlier keeps using `$XDG_DATA_HOME/Kehikot/queue/` (capital K; default `~/.local/share`) where it

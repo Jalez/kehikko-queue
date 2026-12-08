@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { KEHIKOT_DIR, moduleDir, moduleFile, type RunResult } from 'kehikot-module-protocol'
-import { writeRuns } from 'kehikot-module-protocol/serve'
+import { KEHIKOT_DIR, moduleDir, type RunResult } from 'kehikot-module-protocol'
+import { adoptRootFolder, projectOnTree, writeRuns } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 
@@ -16,6 +16,11 @@ import { ID } from './manifest.ts'
  * Written only into a folder that is already a Kehikot project (it has `.kehikot/`): a run from a
  * folder nobody opened in Kehikot is still run, it only has nowhere to be shown. The folder gets a
  * `.gitignore` of its own, because a run result is this machine's news and not the project's history.
+ *
+ * Runs are the whole project's, so once the host has moved the project's `.kehikot` to the tree of
+ * spaces (`projectOnTree`) they are Root's: `.kehikot/modules/queue/`. The flat folder moves there on
+ * the first publish after that, once and whole (`adoptRootFolder`, switched by `moved.json`), and is
+ * kept untouched for the person to remove (`rootSpace`).
  */
 export const RUNS_IGNORE = '# Runs queued on this computer: not the project\'s history.\nruns.json\nruns.json.*\n'
 
@@ -69,8 +74,10 @@ export function projectOf(cwd: string): string | null {
 export function publish(projectPath: string, runs: readonly RunResult[]): string | null {
   try {
     if (!isProject(projectPath)) return null
-    writeRuns(projectPath, ID, runs)
-    const dir = moduleDir(projectPath, ID)
+    const space = rootSpace(projectPath)
+    if (typeof space === 'string') return space
+    writeRuns(projectPath, ID, runs, space ? { space } : {})
+    const dir = moduleDir(projectPath, ID, space)
     const ignore = dir ? join(dir, '.gitignore') : null
     if (ignore && (!existsSync(ignore) || readFileSync(ignore, 'utf8') !== RUNS_IGNORE)) writeFileSync(ignore, RUNS_IGNORE)
     return null
@@ -79,5 +86,13 @@ export function publish(projectPath: string, runs: readonly RunResult[]): string
   }
 }
 
-/** Where a project's run results are, for the words. */
-export const runsFileOf = (projectPath: string) => moduleFile(projectPath, ID, 'runs')
+/**
+ * Where this module's folder is in a project: Root's in the tree (`[]`) once the host has moved the project,
+ * the flat folder before that (`undefined`), or why the flat folder could not be moved in (nothing is written).
+ */
+export function rootSpace(projectPath: string): [] | undefined | string {
+  if (!projectOnTree(projectPath)) return undefined
+  const adopted = adoptRootFolder(projectPath, ID)
+  return adopted.outcome === 'refused' ? adopted.why : []
+}
+
