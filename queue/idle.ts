@@ -3,10 +3,10 @@
  * several minutes. A text check of the command cannot catch every such wait (a script file, a
  * language-level sleep, a stuck network call), so the queue also looks at what the run DOES.
  *
- * It is only ever FLAGGED: the Queue page and `queue_status` say "idle in its slot" with how long and
- * leave the person (or the session that asked) to cancel it. The queue never kills or requeues a run on
- * its own: a long download or a test run waiting on a slow network looks the same from here, and a
- * silent kill would lose work.
+ * Past the threshold it frees its slot (issue #60, the person: nothing waits on a sleeping run): the
+ * queue stops it with its process group, says so on the run ("Stopped: idle in its slot for N min") and
+ * tells its session, whatever waits — a run in line or an app restart. Never silently: a long download
+ * looks the same from here, so the session that asked is told and can ask for it again.
  *
  * What is kept is each running run's CPU seconds per process, in memory; a restart of the queue starts
  * the look again, so a flag is never older than the queue's own memory. Pure, and free of node's own modules: the page imports `idleSaid` (`queue/idle-ps.ts` has the one that runs `ps`).
@@ -78,8 +78,12 @@ export function treeOf(psOutput: string, root: number): Cpu {
 /** What the queue asks to know: the CPU of the trees of these pids, or null for all when it could not look. */
 export type Sampler = (roots: readonly number[]) => Promise<Map<number, Cpu> | null>
 
-/** What a person reads: "It has used almost no CPU for 7 min, so it may be waiting or stuck. Cancel it if it should not hold a slot." */
-export function idleSaid(since: number, now: number): string {
+/** How long a run is quiet before the page and `queue_status` say so (`RunView.idleSince`), ahead of its stop at `IDLE_MS`. */
+export const QUIET_SHOWN_MS = 60_000
+
+/** What a person reads of a run quiet in its slot: how long, and when the queue stops it if it stays so. */
+export function idleSaid(since: number, now: number, stopMs = IDLE_MS): string {
   const minutes = Math.max(1, Math.round((now - since) / 60_000))
-  return `Idle in its slot: its processes have used almost no CPU for ${minutes} min, so it may be sleeping, waiting or stuck while it holds a slot others wait for. Cancel it if it should not hold one.`
+  const left = Math.max(1, Math.ceil((since + stopMs - now) / 60_000))
+  return `Idle in its slot: its processes have used almost no CPU for ${minutes} min. If it stays idle, the queue stops it in ${left} min and gives its slot to the runs waiting.`
 }

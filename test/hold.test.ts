@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { restoreEnvOf } from '../doors.ts'
 import { decide, waitingSaid } from '../queue/schedule.ts'
 import { holdDoor, HOLD_PATH } from '../queue/hold-door.ts'
 import { Queue, type Ask } from '../queue/queue.ts'
@@ -63,7 +64,7 @@ describe('the schedule: an app restart is a barrier', () => {
   })
   test('what each waiting run is told', () => {
     const waiting = [at('r', 'restart', 2), at('b', 'verify', 3)]
-    expect(waitingSaid('r', waiting, [{ kind: 'verify' }], 0, 0, capacity)).toBe('Next: restarts Kehikot when the run ahead of it finishes.')
+    expect(waitingSaid('r', waiting, [{ kind: 'verify', id: 'r1', label: 'bun test' }], 0, 0, capacity)).toBe('Next: restarts Kehikot when "bun test" (r1) finishes.')
     expect(waitingSaid('b', waiting, [{ kind: 'verify' }], 0, 0, capacity)).toContain('waits behind the app restart')
   })
 })
@@ -128,20 +129,28 @@ describe('holding a restart', () => {
 })
 
 describe('this module restarting', () => {
-  test('a waiting agent’s run keeps its place with its environment made again; a shell’s is cancelled for its CLI to ask again; a held restart stays held', async () => {
+  test('every waiting run keeps its place in line with its environment made again, an agent’s and a shell’s alike (issue #60); a held restart stays held', async () => {
     const dir = scratch()
     const first = queue({ dir, release: async () => null })
     first.enqueue(ask(['sh', '-c', 'sleep 1'], { label: 'running' }))
     first.enqueue(ask(['sh', '-c', 'sleep 1'], { label: 'also running' }))
     first.enqueue(ask(['sh', '-c', 'exit 0'], { label: 'agent', asker: { via: 'mcp', said: 'an agent', token: null, conversation: null } }))
     first.enqueue(ask(['sh', '-c', 'exit 0'], { label: 'shell' }))
+    first.enqueue(ask(['sh', '-c', 'exit 0'], { label: 'hook', asker: { via: 'cli', said: 'pre-push hook, in /tmp', token: null, conversation: null } }))
     first.hold(TOKEN, 'Restart Kehikot', KEHIKOT)
+    const order = first.list().filter((run) => run.state === 'queued').map((run) => run.label)
     first.stop()
-    const second = queue({ dir, release: async () => null, restoreEnv: (run) => (run.asker.via === 'mcp' ? { PATH: process.env.PATH ?? '/usr/bin:/bin' } : null) })
+    const second = queue({ dir, release: async () => null, restoreEnv: restoreEnvOf })
     const by = (label: string) => second.list().find((run) => run.label === label)!
-    expect(['queued', 'running', 'passed']).toContain(by('agent').state)
-    expect(by('shell')).toMatchObject({ state: 'cancelled', why: 'The queue restarted before this run started. Ask for it again.' })
-    expect(['queued', 'running', 'passed']).toContain(by('Restart Kehikot').state)
+    /* In their place, none dropped: the order they waited in is the order they wait in. */
+    expect(second.list().filter((run) => run.state === 'queued').map((run) => run.label)).toEqual(order)
+    for (const label of ['agent', 'shell', 'hook']) {
+      expect(by(label).state).toBe('queued')
+      expect(by(label).why).toBeNull()
+    }
+    expect(by('Restart Kehikot').state).toBe('queued')
+    /* The environment it is given is the person's, as an agent's run always is; never one written down. */
+    expect(restoreEnvOf(second.get(by('shell').id)!).PATH).toBeTruthy()
   })
 })
 

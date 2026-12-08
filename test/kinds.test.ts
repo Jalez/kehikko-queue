@@ -22,7 +22,7 @@ describe('the kinds of run', () => {
   })
   test('queue_run offers every kind and says builds and other heavy work belong in it', () => {
     const run = tools().find((one) => one.name === 'queue_run')!
-    expect((run.inputSchema.properties as Record<string, { enum?: string[] }>).kind!.enum).toEqual([...RUN_KINDS])
+    expect((run.inputSchema.properties as unknown as Record<string, { enum?: string[] }>).kind!.enum).toEqual([...RUN_KINDS])
     expect(run.description).toContain('a build')
   })
 })

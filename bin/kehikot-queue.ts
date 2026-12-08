@@ -9,7 +9,7 @@
  *                     [--preflight 'SHELL LINE'] [--no-checks] -- COMMAND [ARG…]
  *   kehikot-queue lease dev [--port-range FROM-TO] [--ttl MINUTES] [--label TEXT] [--session ID] [--agent NAME] -- COMMAND [ARG…]
  *   kehikot-queue wait ID
- *   kehikot-queue cancel [--session ID] ID
+ *   kehikot-queue cancel [--session ID] [--reason TEXT] ID
  *   kehikot-queue status
  *
  * --kind: verify for tests (the default; unit says the same), typecheck for tsc, e2e for browser
@@ -559,29 +559,38 @@ export async function waitOn(id: string, env: Env = process.env): Promise<number
   return follow(url, token, id, { expect: null, instead: null, find: () => locate(env, 0, null) })
 }
 
-/** What `cancel` was asked: the run, and the session of this shell (as `run` reads it), or a sentence when it is not usable. */
-export function parseCancel(args: string[], env: Env = process.env): { id: string; session: string | null } | string {
+/** What `cancel` asks for. `reason`: why, needed for a run this shell's session did not ask for (issue #60). */
+export interface CancelAsk {
+  id: string
+  session: string | null
+  reason?: string | null
+}
+
+/** What `cancel` was asked: the run, the session of this shell (as `run` reads it) and the reason, or a sentence when it is not usable. */
+export function parseCancel(args: string[], env: Env = process.env): CancelAsk | string {
   let session = sessionOf(env)
+  let reason: string | null = null
   const ids: string[] = []
   for (let at = 0; at < args.length; at++) {
     const arg = args[at]!
     if (arg === '--session') session = args[++at]?.slice(0, 128) || null
+    else if (arg === '--reason') reason = args[++at]?.trim() || null
     else if (arg.startsWith('--')) return `I do not know ${arg}. cancel takes a run's id: kehikot-queue cancel r1a2b3c.`
     else ids.push(arg)
   }
   if (ids.length !== 1 || !/^[A-Za-z0-9_-]{1,64}$/.test(ids[0]!)) return 'cancel takes one run\'s id, as queue_run or kehikot-queue status says it: kehikot-queue cancel r1a2b3c.'
-  return { id: ids[0]!, session }
+  return reason ? { id: ids[0]!, session, reason } : { id: ids[0]!, session }
 }
 
 /**
- * `cancel ID`: cancel a run this shell's session asked for (not one another session or the person
- * did). Queue judges it: by the place token in KEHIKOT_PLACE, which the host answers for, or by the
- * session this shell names, against the one the run recorded.
+ * `cancel ID`: cancel a run this shell's session asked for, or any other run with `--reason` (issue
+ * #60). Queue judges it: by the place token in KEHIKOT_PLACE, which the host answers for, or by the
+ * session this shell names, against the one the run recorded; a run that is not its own by the reason.
  */
-export async function cancelOn(parsed: { id: string; session: string | null }, env: Env = process.env): Promise<number> {
+export async function cancelOn(parsed: CancelAsk, env: Env = process.env): Promise<number> {
   const place = env.KEHIKOT_PLACE || null
-  if (!parsed.session && !place) {
-    SAY(`${parsed.id} was not cancelled: this shell does not say which session it belongs to, and a run can only be cancelled by the session that asked for it. Pass --session ID (or set KEHIKOT_SESSION_ID), or cancel it with queue_cancel, or on the Queue page.`)
+  if (!parsed.session && !place && !parsed.reason) {
+    SAY(`${parsed.id} was not cancelled: this shell does not say which session it belongs to, so the run cannot be known as its own. Pass --session ID (or set KEHIKOT_SESSION_ID), or say why with --reason TEXT to cancel it anyway, or cancel it with queue_cancel, or on the Queue page.`)
     return 2
   }
   const { known, token } = addresses(env)
@@ -594,7 +603,7 @@ export async function cancelOn(parsed: { id: string; session: string | null }, e
     const response = await fetch(`${url}/api/queue/cancel`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', [TOKEN_HEADER]: token },
-      body: JSON.stringify({ id: parsed.id, session: parsed.session, ...(place ? { place } : {}) }),
+      body: JSON.stringify({ id: parsed.id, session: parsed.session, ...(place ? { place } : {}), ...(parsed.reason ? { reason: parsed.reason } : {}) }),
     })
     const answer = (await response.json()) as { ok?: boolean; error?: string }
     if (answer.ok) {
@@ -842,7 +851,7 @@ if (import.meta.main) {
   } else if (verb === 'status') {
     process.exit(await status())
   } else {
-    process.stderr.write('usage: kehikot-queue run [--kind verify|typecheck|e2e|build|task|push|review] [--label TEXT] [--ref REF] [--epic SLUG] [--place TOKEN] [--keep-env NAME] [--from TEXT] [--expect fail] [--session ID] [--agent NAME] [--detach] [--preflight \'LINE\'] [--no-checks] -- COMMAND [ARG…]\n       kehikot-queue lease dev [--port-range FROM-TO] [--ttl MINUTES] [--label TEXT] [--session ID] [--agent NAME] -- COMMAND [ARG…]\n       kehikot-queue wait ID\n       kehikot-queue cancel [--session ID] ID\n       kehikot-queue status\n')
+    process.stderr.write('usage: kehikot-queue run [--kind verify|typecheck|e2e|build|task|push|review] [--label TEXT] [--ref REF] [--epic SLUG] [--place TOKEN] [--keep-env NAME] [--from TEXT] [--expect fail] [--session ID] [--agent NAME] [--detach] [--preflight \'LINE\'] [--no-checks] -- COMMAND [ARG…]\n       kehikot-queue lease dev [--port-range FROM-TO] [--ttl MINUTES] [--label TEXT] [--session ID] [--agent NAME] -- COMMAND [ARG…]\n       kehikot-queue wait ID\n       kehikot-queue cancel [--session ID] [--reason TEXT] ID\n       kehikot-queue status\n')
     process.exit(2)
   }
 }

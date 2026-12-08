@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { runSaid } from '../doors.ts'
 import { cpuSeconds, IDLE_MS, idleSaid, idleSince, look, treeOf, type Cpu, type Watch } from '../queue/idle.ts'
 import { Queue } from '../queue/queue.ts'
-import type { Spawner } from '../queue/runner.ts'
+import { alive } from '../queue/runner.ts'
 
 const cpu = (entries: [number, number][]): Cpu => new Map(entries)
 const MIN = 60_000
@@ -56,15 +56,15 @@ describe('idle slots (issue #48)', () => {
     const was = look(null, cpu([[10, 1]]), 0)
     expect(look(was, cpu([[10, 1], [11, 30]]), MIN).quietSince).toBeNull()
   })
-  test('the words say how long, and that the person can cancel; never that it was stopped', () => {
-    const said = idleSaid(0, 7 * MIN)
+  test('the words say how long, and when the queue stops it if it stays idle', () => {
+    const said = idleSaid(0, 2 * MIN)
     expect(said).toContain('Idle in its slot')
-    expect(said).toContain('7 min')
-    expect(said).toContain('Cancel it')
+    expect(said).toContain('2 min')
+    expect(said).toContain('stops it in 3 min')
   })
 })
 
-describe('the queue flags an idle run, and does not touch it', () => {
+describe('the queue: a run idle in its slot frees it (issue #60)', () => {
   const made: string[] = []
   let q: Queue | null = null
   afterEach(() => {
@@ -72,38 +72,54 @@ describe('the queue flags an idle run, and does not touch it', () => {
     for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
-  test('a running run whose tree is quiet is flagged in its view and in queue_status; it keeps running, and a busy one is not flagged', async () => {
+  test('quiet: said in its view and queue_status; working again: not; idle past the threshold: stopped with its group, said, its session told, and the next run starts', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'queue-idle-'))
     made.push(dir)
     let now = 1_000_000
-    const hold: Spawner = { start: ({ exit }) => ({ pid: process.pid, exited: new Promise<number>(() => void exit) }) }
-    /* One run is the test process itself (alive, so the queue does not call it ended); its CPU is whatever the test says. */
+    /* A real run in its own process group (a sleep), so stopping it stops nothing else; its CPU is whatever the test says. */
     let used = 0
+    const told: { id: string; why: string | null }[] = []
     q = new Queue({
       dir,
-      capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }),
+      capacity: () => ({ most: 1, loadAbove: 100, waitMs: 600_000 }),
       load: () => 0,
       clock: () => now,
-      spawner: hold,
       idleMs: 3 * MIN,
       sampler: async (roots) => new Map(roots.map((root) => [root, cpu([[root, used]])])),
+      ended: (run) => told.push({ id: run.id, why: run.why }),
     })
-    const run = q.enqueue({ argv: ['x'], cwd: tmpdir(), env: {}, kind: 'verify', label: 'waits', refs: [], epic: null, project: null, asker: { via: 'cli', said: 'a test', token: null, conversation: null } })
+    const asker = { via: 'mcp' as const, said: 'a test', token: 'tok-long-enough-token-0123456789', conversation: 'c1' }
+    const ask = (label: string, argv: string[]) => q!.enqueue({ argv, cwd: tmpdir(), env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, kind: 'verify', label, refs: [], epic: null, project: null, asker })
+    const run = ask('waits', ['sh', '-c', 'sleep 60'])
+    const next = ask('next', ['sh', '-c', 'exit 0'])
     expect(run.state).toBe('running')
+    expect(q.get(next.id)!.state).toBe('queued')
     const step = async () => {
       now += MIN
       q!.tick()
-      await Bun.sleep(5)
+      await Bun.sleep(10)
     }
-    for (let i = 0; i < 5; i++) await step()
-    const view = q.view(q.get(run.id)!)
+    await step()
+    await step()
+    let view = q.view(q.get(run.id)!)
     expect(view.state).toBe('running')
     expect(view.idleSince).not.toBeNull()
     expect(runSaid(view)).toContain('Idle in its slot')
-    /* It works again: the flag goes. */
+    expect(runSaid(view)).toContain('the queue stops it in')
+    /* It works again: the flag goes, and the count starts over. */
     used += 120
     await step()
     expect(q.view(q.get(run.id)!).idleSince).toBeNull()
     expect(q.get(run.id)!.state).toBe('running')
+    for (let i = 0; i < 6 && q.get(run.id)!.state === 'running'; i++) await step()
+    view = q.view(q.get(run.id)!)
+    expect(view.state).toBe('cancelled')
+    expect(view.why).toStartWith('Stopped: idle in its slot for 3 min')
+    expect(runSaid(view)).toContain('Stopped: idle in its slot')
+    expect(told.find((one) => one.id === run.id)?.why).toStartWith('Stopped: idle in its slot')
+    /* Its slot went to the run waiting. */
+    expect(['running', 'passed']).toContain(q.get(next.id)!.state)
+    for (let i = 0; i < 50 && alive(run.pid!); i++) await Bun.sleep(20)
+    expect(alive(run.pid!)).toBe(false)
   })
 })

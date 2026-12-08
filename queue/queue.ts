@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { LIMITS, type RunResult } from 'kehikot-module-protocol'
 
 import { alive, running, capLog, exitFile, exitOf, LOG_MOST, logFile, readLog, shellSpawner, stopGroup, tailOf, type Spawner } from './runner.ts'
-import { decide, moved, ordered, priorityOf, waitingSaid, type Capacity, type Move } from './schedule.ts'
+import { decide, moved, ordered, priorityOf, waitingSaid, type Capacity, type Move, type Running } from './schedule.ts'
 import { ensureDirs, exitDir, logsDir } from './machine.ts'
 import type { Origin } from './origin.ts'
 import type { Expect } from './expect.ts'
 import { FAST_MS, signatureOf } from './preflight.ts'
-import { idleSince, look, SAMPLE_EVERY_MS, type Sampler, type Watch } from './idle.ts'
+import { IDLE_MS, idleSince, look, QUIET_SHOWN_MS, SAMPLE_EVERY_MS, type Sampler, type Watch } from './idle.ts'
 import { psSampler } from './idle-ps.ts'
 
 /**
@@ -19,14 +19,15 @@ import { psSampler } from './idle-ps.ts'
  *
  * What is kept on disk (`runs.json` in the machine directory) is everything but the environment and
  * the caller's key — the environment lives only in memory, so a run still WAITING when this module
- * stops cannot be started later and is ended as cancelled ("the queue restarted"). A run already
- * RUNNING carries on in its own process group, and is picked up again by its pid and its exit file.
+ * stops keeps its place with an environment made again (`restoreEnv`), and is ended as cancelled ("the
+ * queue restarted") only when none can be made. A run already RUNNING carries on in its own process
+ * group, and is picked up again by its pid and its exit file.
  */
 
 export { whoAsked } from './who.ts'
 export { DEFAULT_KIND, isTests, KIND_WORDS, kindSaid, RUN_KINDS, type Kind } from './kinds.ts'
 import { publishedKind, type Kind } from './kinds.ts'
-import { sessionIdOf } from './who.ts'
+import { cancellerSaid, reasonOf, sessionIdOf, type Canceller } from './who.ts'
 /** `lost`: a running run whose process ended without reporting (no exit code, nothing left to wait for). */
 export type State = 'queued' | 'running' | 'passed' | 'failed' | 'cancelled' | 'lost'
 
@@ -79,8 +80,10 @@ export interface Ask {
 }
 
 /**
- * Who may act on a run as its own: the person, or a caller with its key or the place token that asked,
- * or one of the same agent session as the shell that asked (`conversation`, `shell`).
+ * Who asks to cancel a run: the person, or a caller. A caller owns the run with its key or the place
+ * token that asked, or as one of the same agent session as the shell that asked (`conversation`,
+ * `shell`). Any caller may cancel any run (issue #60): one that is not its own with a `reason`, kept
+ * on the run with where the caller was (`place`) and told to the session that asked.
  */
 export type By =
   | { person: true }
@@ -91,6 +94,10 @@ export type By =
       conversation?: string | null
       /** The session a shell (the CLI, behind its token) says it is: a name, so only the CLI's door passes it. */
       shell?: string | null
+      /** Why, in the caller's words: needed for a run that is not its own. */
+      reason?: string | null
+      /** Where the caller is, in words (`placeSaid`), as the host named it; null when it has no place. */
+      place?: string | null
     }
 
 export interface Run {
@@ -125,6 +132,8 @@ export interface Run {
   expect?: Expect | null
   /** An app restart held for the host (protocol 2.110.0): the host's token, handed back when it goes. Never published, never shown. */
   hold?: string | null
+  /** Who cancelled it when it was not theirs, and why (issue #60). Absent: nobody else did. */
+  cancelledBy?: Canceller | null
 }
 
 /** What 0.5.0 and 0.6.0 kept on a run for asking the person, which nothing reads any more: dropped as runs are read. */
@@ -134,7 +143,7 @@ const RETIRED = ['seenAt', 'seenBy', 'supersededBy', 'askerToldAt'] as const
 export type RunView = Omit<Run, 'key' | 'hold'> & {
   position: number | null
   waiting: string | null
-  /** Since when a running run has used almost no CPU (issue #48), or null. Only ever flagged, never acted on. */
+  /** Since when a running run has used almost no CPU (issue #48), once it has for `QUIET_SHOWN_MS`, or null. Past `IDLE_MS` the queue stops it (issue #60). */
   idleSince: number | null
 }
 
@@ -162,9 +171,9 @@ export interface QueueOptions {
    */
   release?(token: string, go: boolean): Promise<string | null>
   /**
-   * The environment a waiting run gets back after this module restarted, when it can be made again (an
-   * agent's run gets this module's own, `agentEnv`); null when only its asker had it (a shell's run),
-   * which is then cancelled and asked for again by the CLI that waits on it.
+   * The environment a waiting run gets back after this module restarted (the module gives every run its
+   * own, `restoreEnvOf` in `doors.ts`); null when none can be made, and the run is then cancelled and
+   * asked for again by a CLI that waits on it.
    */
   restoreEnv?(run: Run): Record<string, string> | null
   /**
@@ -197,15 +206,20 @@ function owns(run: Run, by: By): boolean {
   return by.conversation === session || by.shell === session
 }
 
-/** Why a caller may not cancel a run, and the two ways out (issue #55). */
-export const NOT_YOURS = 'That run is not yours to cancel: only the session that asked for it, or the person on the Queue page, can cancel it. '
+/** Why a caller may not cancel a run without a reason, and the ways out (issues #55, #60). */
+export const NOT_YOURS = 'That run is not yours to cancel without a reason: another session, a hook or the person asked for it. '
+  + 'To cancel it anyway, say why (queue_cancel with reason, or kehikot-queue cancel --reason TEXT ID): the run keeps who cancelled it and why, and the session that asked is told. '
   + 'If a shell command is still waiting on it, stopping that command cancels the run. A run from a shell belongs to the conversation when it was asked with --session '
-  + '(kehikot-queue run --session ID, or KEHIKOT_SESSION_ID in the shell), and then that session can cancel it.'
+  + '(kehikot-queue run --session ID, or KEHIKOT_SESSION_ID in the shell), and then that session can cancel it without one.'
 
 export const ended = (state: State) => state === 'passed' || state === 'failed' || state === 'cancelled' || state === 'lost'
 
 /** Whether a started run's process is still there: its whole group when it leads one, else its pid. */
 const stillRuns = (run: Run): boolean => (run.pid === null ? false : run.group ? running(run.pid) : alive(run.pid))
+
+/** Why a run idle in its slot was stopped (issue #60), in the person's words. */
+export const idleStopSaid = (since: number, now: number): string =>
+  `Stopped: idle in its slot for ${Math.max(1, Math.round((now - since) / 60_000))} min. Its processes used almost no CPU, so it gave its slot to the runs waiting. Ask for it again if it still needs to run.`
 
 /** Why a run is lost, in the person's words. */
 export const LOST_WHY = 'Its process ended without reporting, so the queue let go of its slot.'
@@ -221,8 +235,11 @@ export class Queue {
   #timer: ReturnType<typeof setInterval> | null = null
   /** What each running run's tree used at the last look, for idle slots. Memory only. */
   readonly #watches = new Map<string, Watch>()
-  readonly #flagged = new Set<string>()
+  /** Since when each running run was quiet at the last look, so a change of it (what its waiting line says) is news. */
+  readonly #quiet = new Map<string, number | null>()
   #sampled = 0
+  /** The rank the last run asked for was given (`enqueue`). */
+  #lastRank = 0
   #sampling = false
   readonly #sampler: Sampler | null
 
@@ -349,7 +366,9 @@ export class Queue {
       state: 'queued',
       why: null,
       pri: priorityOf(ask.kind),
-      rank: now,
+      /* Strictly in the order asked: two asked in the same millisecond never tie on the id's random part
+         (a run asked for after an app restart would otherwise sometimes go before it). */
+      rank: (this.#lastRank = Math.max(now, this.#lastRank + 0.001)),
       queuedAt: now,
       startedAt: null,
       finishedAt: null,
@@ -386,24 +405,38 @@ export class Queue {
   }
 
   /**
-   * Cancel a run. `by` is who asks: the person (always), or a caller with the run's key or its
-   * place token. Null when it was cancelled; a sentence when it was not.
+   * Cancel a run. `by` is who asks: the person, the run's own asker, or any other caller with a
+   * reason (issue #60) — one rule for every caller, no list of who may. Null when it was cancelled;
+   * a sentence when it was not.
    */
   cancel(id: string, by: By): string | null {
     const run = this.#runs.get(id)
     if (!run) return 'There is no such run.'
-    if (!owns(run, by)) return NOT_YOURS
+    const mine = owns(run, by)
+    const reason = 'person' in by ? null : reasonOf(by.reason)
+    if (!mine && !reason) return NOT_YOURS
     if (ended(run.state)) return `That run has already ${run.state === 'passed' ? 'passed' : run.state === 'failed' ? 'failed' : run.state === 'lost' ? 'been lost' : 'been cancelled'}.`
+    const cancelledBy: Canceller | null = 'person' in by || mine ? null : { session: by.conversation || by.shell || null, place: by.place ?? null, reason: reason! }
+    const why = 'person' in by
+      ? 'Cancelled by the person.'
+      : cancelledBy
+        ? `Cancelled by ${cancellerSaid(cancelledBy)}: ${cancelledBy.reason}`
+        : `Cancelled by the session that asked for it.${reason ? ` ${reason}` : ''}`
+    this.#stop(run, why, cancelledBy)
+    /* The asker that cancelled its own run knows; anyone else's cancel is news to it. */
+    if (!mine || 'person' in by) this.#told(run)
+    this.tick()
+    return null
+  }
+
+  /** End a run that has not ended as cancelled: its process group stopped, a held restart's host told it may not go. */
+  #stop(run: Run, why: string, cancelledBy: Canceller | null = null): void {
     if (run.state === 'running' && run.pid !== null) stopGroup(run.pid)
     /* A held app restart cancelled here: the host is told, and does not restart. */
     if (run.kind === 'restart' && run.hold) void this.options.release?.(run.hold, false).catch(() => null)
-    Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why: 'person' in by ? 'Cancelled by the person.' : 'Cancelled by the session that asked for it.' })
-    this.#env.delete(id)
+    Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why, ...(cancelledBy ? { cancelledBy } : {}) })
+    this.#env.delete(run.id)
     this.#changed(run)
-    /* The asker that cancelled its own run knows; the person's cancel is news to it. */
-    if ('person' in by) this.#told(run)
-    this.tick()
-    return null
   }
 
   /** The person moves a waiting run. Null when moved; a sentence when not. */
@@ -432,6 +465,14 @@ export class Queue {
     return [...this.#runs.values()].filter((run) => run.state === 'running')
   }
 
+  /** The running runs as the schedule reads them: with since when each has been quiet, and when that makes it idle in its slot. */
+  #runningSeen(): (Run & Running)[] {
+    return this.#running().map((run) => {
+      const quietSince = this.#watches.get(run.id)?.quietSince ?? null
+      return { ...run, quietSince, idleAt: quietSince === null ? null : quietSince + (this.options.idleMs ?? IDLE_MS) }
+    })
+  }
+
   view(run: Run): RunView {
     const { key: _key, hold: _hold, ...rest } = run
     const waiting = this.#waiting()
@@ -439,8 +480,8 @@ export class Queue {
     return {
       ...rest,
       position: at < 0 ? null : at + 1,
-      idleSince: run.state === 'running' ? idleSince(this.#watches.get(run.id) ?? null, this.#clock(), this.options.idleMs) : null,
-      waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#running(), this.options.load(), this.#clock(), this.options.capacity()) : null,
+      idleSince: run.state === 'running' ? idleSince(this.#watches.get(run.id) ?? null, this.#clock(), Math.min(QUIET_SHOWN_MS, this.options.idleMs ?? IDLE_MS)) : null,
+      waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#runningSeen(), this.options.load(), this.#clock(), this.options.capacity()) : null,
     }
   }
 
@@ -537,7 +578,7 @@ export class Queue {
     }
     this.#lookAtIdle()
     for (;;) {
-      const decision = decide(this.#waiting(), this.#running(), this.options.load(), this.#clock(), this.options.capacity())
+      const decision = decide(this.#waiting(), this.#runningSeen(), this.options.load(), this.#clock(), this.options.capacity())
       if (decision.start === null) break
       this.#start(this.#runs.get(decision.start)!, decision.overdue)
     }
@@ -546,8 +587,9 @@ export class Queue {
 
   /**
    * Look at what the running runs' processes use, at most every `SAMPLE_EVERY_MS`, without waiting for
-   * the answer (a look is a `ps`). A run that was not flagged and now is, or the other way, is a change
-   * the page hears about. Never cancels anything.
+   * the answer (a look is a `ps`). A run idle in its slot past the idle threshold frees its slot
+   * (issue #60): stopped with its process group, said on the run, its session told, and the next run
+   * starts. Nothing waits on a sleeping run — not a run in line, not an app restart.
    */
   #lookAtIdle(): void {
     const sampler = this.#sampler
@@ -556,7 +598,7 @@ export class Queue {
     for (const id of [...this.#watches.keys()]) {
       if (running.some((run) => run.id === id)) continue
       this.#watches.delete(id)
-      this.#flagged.delete(id)
+      this.#quiet.delete(id)
     }
     if (!sampler || this.#sampling || !running.length || now - this.#sampled < SAMPLE_EVERY_MS) return
     this.#sampled = now
@@ -566,18 +608,25 @@ export class Queue {
         this.#sampling = false
         if (!seen) return
         let changed = false
+        let freed = false
         const at = this.#clock()
         for (const run of this.#running()) {
           const cpu = run.pid === null ? undefined : seen.get(run.pid)
           if (!cpu) continue
           const next = look(this.#watches.get(run.id) ?? null, cpu, at)
-          const flagged = idleSince(next, at, this.options.idleMs) !== null
-          if (flagged !== this.#flagged.has(run.id)) changed = true
-          if (flagged) this.#flagged.add(run.id)
-          else this.#flagged.delete(run.id)
           this.#watches.set(run.id, next)
+          const since = idleSince(next, at, this.options.idleMs)
+          if (since !== null) {
+            this.#stop(run, idleStopSaid(since, at))
+            this.#told(run)
+            freed = true
+            continue
+          }
+          if (next.quietSince !== (this.#quiet.get(run.id) ?? null)) changed = true
+          this.#quiet.set(run.id, next.quietSince)
         }
-        if (changed) {
+        if (freed) this.tick()
+        else if (changed) {
           for (const waiter of [...this.#waiters]) waiter()
           this.options.changed?.()
         }

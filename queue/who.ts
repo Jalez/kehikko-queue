@@ -25,3 +25,37 @@ export function whoAsked(asker: Asker): string {
 export function askedSaid(asker: Asker): string {
   return asker.agent || asker.session ? `${whoAsked(asker)}, ${asker.said}` : asker.said
 }
+
+/** A place, as a person reads it: "Kehikko › queue on "Wide"". Pure: the doors pass the host's place. */
+export function placeSaid(place: { project: string; projectName?: string | null; epic?: string | null; kehikko?: { name?: string | null } | null }): string {
+  return `${place.projectName ?? place.project}${place.epic ? ` › ${place.epic}` : ''}${place.kehikko?.name ? ` on "${place.kehikko.name}"` : ''}`
+}
+
+/**
+ * Who cancelled a run that was not theirs (issue #60), kept on the run: the session and place the
+ * HOST named for the caller (or the session a shell named for itself), and the reason it gave.
+ */
+export interface Canceller {
+  /** The agent session, or null when the caller named none. */
+  session: string | null
+  /** Where it was, in words (`placeSaid`), or null when it had no place. */
+  place: string | null
+  /** Why, in the canceller's own words: text, never markup. */
+  reason: string
+}
+
+/** "session 1a2b3c4d in Kehikko › queue", "a shell", "an agent session with no place". */
+export function cancellerSaid(by: Pick<Canceller, 'session' | 'place'>): string {
+  const who = by.session ? `session ${by.session.slice(0, 8)}` : by.place ? 'an agent session' : 'a caller that named no session'
+  return `${who}${by.place ? ` in ${by.place}` : ''}`
+}
+
+/** The most of a reason kept, in characters. */
+export const REASON_MOST = 300
+
+/** A reason as given, made one line and bounded; null when there is none worth the name. */
+export function reasonOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const one = value.replace(/\s+/g, ' ').trim()
+  return one ? one.slice(0, REASON_MOST) : null
+}
