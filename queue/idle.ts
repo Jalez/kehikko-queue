@@ -1,6 +1,6 @@
 /**
- * A run that holds its slot and does nothing (issue #48): its process tree has used almost no CPU for
- * several minutes. A text check of the command cannot catch every such wait (a script file, a
+ * A run that holds its slot and does nothing (issue #48): its process tree has used almost no CPU, and
+ * it has written no output, for several minutes. A text check of the command cannot catch every such wait (a script file, a
  * language-level sleep, a stuck network call), so the queue also looks at what the run DOES.
  *
  * Past the threshold it frees its slot (issue #60, the person: nothing waits on a sleeping run): the
@@ -26,24 +26,30 @@ export type Cpu = ReadonlyMap<number, number>
 export interface Watch {
   at: number
   cpu: Cpu
-  /** Since when the tree has used almost nothing, or null while it is working. */
+  /** How big its output was at this look, in bytes (its log); absent when not known. */
+  out?: number
+  /** Since when the tree has used almost nothing and written nothing, or null while it is working. */
   quietSince: number | null
 }
 
 /**
  * The next look, given the last. What the tree used between two looks is what each process still
  * there used more (a process new since then counts what it has used so far; one that has gone counts
- * nothing: a polling loop's short-lived `sleep` and `awk` use next to nothing either way). Working
- * at any look ends the quiet; quiet from that look on otherwise.
+ * nothing: a polling loop's short-lived `sleep` and `awk` use next to nothing either way). Output is
+ * activity too: a run that writes to stdout or stderr is working, however little CPU it uses here (a
+ * suite run on another machine and streamed back). Working at any look ends the quiet; quiet from that
+ * look on otherwise: no CPU to speak of AND no output since the last look.
  */
-export function look(was: Watch | null, cpu: Cpu, at: number): Watch {
-  if (!was) return { at, cpu, quietSince: null }
+export function look(was: Watch | null, cpu: Cpu, at: number, out?: number): Watch {
+  const kept = out === undefined ? {} : { out }
+  if (!was) return { at, cpu, ...kept, quietSince: null }
   const seconds = (at - was.at) / 1000
   if (seconds <= 0) return { ...was }
   let used = 0
   for (const [pid, now] of cpu) used += Math.max(0, now - (was.cpu.get(pid) ?? 0))
-  const quiet = used / seconds <= IDLE_SHARE
-  return { at, cpu, quietSince: quiet ? (was.quietSince ?? was.at) : null }
+  const wrote = out !== undefined && out !== was.out
+  const quiet = used / seconds <= IDLE_SHARE && !wrote
+  return { at, cpu, ...kept, quietSince: quiet ? (was.quietSince ?? was.at) : null }
 }
 
 /** Since when a run has been idle in its slot, or null when it is not (yet) for long enough. */
@@ -85,5 +91,5 @@ export const QUIET_SHOWN_MS = 60_000
 export function idleSaid(since: number, now: number, stopMs = IDLE_MS): string {
   const minutes = Math.max(1, Math.round((now - since) / 60_000))
   const left = Math.max(1, Math.ceil((since + stopMs - now) / 60_000))
-  return `Idle in its slot: its processes have used almost no CPU for ${minutes} min. If it stays idle, the queue stops it in ${left} min and gives its slot to the runs waiting.`
+  return `Idle in its slot: its processes have used almost no CPU and written no output for ${minutes} min. If it stays idle, the queue stops it in ${left} min and gives its slot to the runs waiting.`
 }
