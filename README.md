@@ -217,7 +217,7 @@ cut it off), and when nothing is running it tells Kehikot to go. Cancel it here 
 restart. Nothing running or waiting: Kehikot restarts at once. Its line, and the line of every run
 behind it, names the runs it waits for, so whoever reads it knows what to cancel.
 
-**Nothing waits on a sleeping run.** A run whose processes have used almost no CPU for the idle
+**Nothing waits on a sleeping run.** A run whose processes have used almost no CPU, and that has written no output, for the idle
 threshold (5 minutes) frees its slot by itself, whatever waits for it: it is stopped with its process
 group, says "Stopped: idle in its slot for N min", and its session is told.
 

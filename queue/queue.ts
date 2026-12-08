@@ -143,7 +143,7 @@ const RETIRED = ['seenAt', 'seenBy', 'supersededBy', 'askerToldAt'] as const
 export type RunView = Omit<Run, 'key' | 'hold'> & {
   position: number | null
   waiting: string | null
-  /** Since when a running run has used almost no CPU (issue #48), once it has for `QUIET_SHOWN_MS`, or null. Past `IDLE_MS` the queue stops it (issue #60). */
+  /** Since when a running run has used almost no CPU and written no output (issue #48), once it has for `QUIET_SHOWN_MS`, or null. Past `IDLE_MS` the queue stops it (issue #60). */
   idleSince: number | null
 }
 
@@ -161,7 +161,7 @@ export interface QueueOptions {
   ticked?(): void
   /** How the processes of the running runs are looked at, for idle slots. Default: `ps`. Tests pass their own, or none (`null`). */
   sampler?: Sampler | null
-  /** How long a run may use almost no CPU before it is flagged, in ms. */
+  /** How long a run may use almost no CPU and write no output before it is stopped, in ms. */
   idleMs?: number
   /** How often the queue looks at the load and its runs, in ms. 0: only when asked (tests). */
   tickMs?: number
@@ -219,7 +219,7 @@ const stillRuns = (run: Run): boolean => (run.pid === null ? false : run.group ?
 
 /** Why a run idle in its slot was stopped (issue #60), in the person's words. */
 export const idleStopSaid = (since: number, now: number): string =>
-  `Stopped: idle in its slot for ${Math.max(1, Math.round((now - since) / 60_000))} min. Its processes used almost no CPU, so it gave its slot to the runs waiting. Ask for it again if it still needs to run.`
+  `Stopped: idle in its slot for ${Math.max(1, Math.round((now - since) / 60_000))} min. Its processes used almost no CPU and wrote no output, so it gave its slot to the runs waiting. Ask for it again if it still needs to run.`
 
 /** Why a run is lost, in the person's words. */
 export const LOST_WHY = 'Its process ended without reporting, so the queue let go of its slot.'
@@ -613,7 +613,8 @@ export class Queue {
         for (const run of this.#running()) {
           const cpu = run.pid === null ? undefined : seen.get(run.pid)
           if (!cpu) continue
-          const next = look(this.#watches.get(run.id) ?? null, cpu, at)
+          /* Its output is activity: a run streaming another machine's work uses next to no CPU here. */
+          const next = look(this.#watches.get(run.id) ?? null, cpu, at, this.output(run.id, 0, 0).size)
           this.#watches.set(run.id, next)
           const since = idleSince(next, at, this.options.idleMs)
           if (since !== null) {

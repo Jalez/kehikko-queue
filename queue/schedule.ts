@@ -42,7 +42,7 @@ export interface Running {
   kind: string
   id?: string
   label?: string
-  /** Since when its processes have used almost no CPU (`queue/idle.ts`), or null while it works. */
+  /** Since when its processes have used almost no CPU and it has written no output (`queue/idle.ts`), or null while it works. */
   quietSince?: number | null
   /** When the queue stops it as idle in its slot (`quietSince` plus the idle threshold), if it stays quiet; null while it works. */
   idleAt?: number | null

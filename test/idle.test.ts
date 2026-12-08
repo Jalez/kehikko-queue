@@ -52,6 +52,15 @@ describe('idle slots (issue #48)', () => {
     for (let step = 0; step < 8; step++) watch = look(watch, cpu([[10, 0.5], [1000 + step, 0.01]]), step * MIN)
     expect(idleSince(watch, 7 * MIN)).toBe(0)
   })
+  test('output is activity: a run that wrote since the last look is working, however little CPU it used', () => {
+    let watch: Watch | null = null
+    for (let step = 0; step < 8; step++) watch = look(watch, cpu([[10, 0]]), step * MIN, 100 * step)
+    expect(watch!.quietSince).toBeNull()
+    expect(idleSince(watch, 7 * MIN)).toBeNull()
+    /* It stops writing: quiet from then on. */
+    for (let step = 8; step < 15; step++) watch = look(watch, cpu([[10, 0]]), step * MIN, 700)
+    expect(idleSince(watch, 14 * MIN)).toBe(7 * MIN)
+  })
   test('a new process that is busy is activity', () => {
     const was = look(null, cpu([[10, 1]]), 0)
     expect(look(was, cpu([[10, 1], [11, 30]]), MIN).quietSince).toBeNull()
@@ -121,5 +130,35 @@ describe('the queue: a run idle in its slot frees it (issue #60)', () => {
     expect(['running', 'passed']).toContain(q.get(next.id)!.state)
     for (let i = 0; i < 50 && alive(run.pid!); i++) await Bun.sleep(20)
     expect(alive(run.pid!)).toBe(false)
+  })
+
+  test('a run that prints a line now and then with next to no CPU (a suite streamed from another machine) is never stopped; a silent sleeping one is', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'queue-idle-'))
+    made.push(dir)
+    let now = 1_000_000
+    q = new Queue({
+      dir,
+      capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }),
+      load: () => 0,
+      clock: () => now,
+      idleMs: 3 * MIN,
+      /* No CPU at all, for either: only the output tells them apart. */
+      sampler: async (roots) => new Map(roots.map((root) => [root, cpu([[root, 0]])])),
+    })
+    const asker = { via: 'mcp' as const, said: 'a test', token: 'tok-long-enough-token-0123456789', conversation: 'c1' }
+    const ask = (label: string, argv: string[]) => q!.enqueue({ argv, cwd: tmpdir(), env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, kind: 'verify', label, refs: [], epic: null, project: null, asker })
+    /* One clock minute per look and a real line every 20 ms: a line between every two looks, as a line every 30 s is. */
+    const streams = ask('bee', ['sh', '-c', 'while :; do echo "still testing on bee"; sleep 0.02; done'])
+    const sleeps = ask('sleeps', ['sh', '-c', 'sleep 60'])
+    for (let i = 0; i < 8; i++) {
+      now += MIN
+      q.tick()
+      await Bun.sleep(80)
+    }
+    expect(q.get(sleeps.id)!.state).toBe('cancelled')
+    expect(q.get(sleeps.id)!.why).toStartWith('Stopped: idle in its slot')
+    expect(q.get(streams.id)!.state).toBe('running')
+    expect(q.view(q.get(streams.id)!).idleSince).toBeNull()
+    q.cancel(streams.id, { person: true })
   })
 })
