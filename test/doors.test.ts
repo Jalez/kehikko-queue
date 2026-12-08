@@ -9,6 +9,7 @@ import { ASK, SEEN_GONE, STRAIN, TICKET, answer, mcp, mcpAsker, overview, toldOf
 import { Strain } from '../queue/strain.ts'
 import { cliDoor, TOKEN_HEADER } from '../queue/cli-door.ts'
 import { Queue } from '../queue/queue.ts'
+import { addressSaid, askedSaid } from '../queue/who.ts'
 
 const TOKEN = 'A'.repeat(43)
 let dir = ''
@@ -133,6 +134,18 @@ describe('the MCP door', () => {
   })
   test('an asker with no place says so', () => {
     expect(mcpAsker(null, null).said).toBe('an agent session with no place')
+  })
+  test('an asker carries the address send_message takes, whole, beside the short id people read (issue #59)', () => {
+    const session = 'a18908c0-8fd8-4f00-b948-9ea5610e02f8'
+    const place = { token: 'tttttttttttttttttttttttttttttttt', project: '/p', projectName: 'p', epic: null, parts: [], kehikko: null, conversation: session, address: { module: 'kehikot.claude', session } }
+    const asker = mcpAsker(place as never, place.token)
+    expect(asker.address).toEqual({ module: 'kehikot.claude', session })
+    const said = askedSaid({ ...asker, agent: 'Claude Code', session })
+    expect(said).toContain('session a18908c0')
+    expect(said).toContain(`send_message address {"module":"kehikot.claude","session":"${session}"}`)
+    /* From an older host, or with no place: no address, and nothing made up. */
+    expect(addressSaid(mcpAsker({ ...place, address: undefined } as never, place.token))).toBeNull()
+    expect(askedSaid(mcpAsker(null, null))).toBe('an agent session with no place')
   })
 })
 

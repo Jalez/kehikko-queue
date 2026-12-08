@@ -1,3 +1,5 @@
+import { sessionAddressText } from 'kehikot-module-protocol'
+
 import type { Asker } from './queue.ts'
 
 /* Pure: the page, the footer and the doors read it. */
@@ -21,9 +23,20 @@ export function whoAsked(asker: Asker): string {
   return asker.said.replace(/, in \/.*$/, '')
 }
 
-/** Who asked, whole, for a run's details: the agent and its session first when known, then where from. */
+/**
+ * The asking session's address as `send_message` takes it (issue #59), written as the JSON an agent passes
+ * back, or null when the host named none. The short id a list shows is for people, never an address.
+ */
+export function addressSaid(asker: Asker): string | null {
+  const address = asker.address
+  return address && typeof address.module === 'string' && typeof address.session === 'string' ? sessionAddressText(address) : null
+}
+
+/** Who asked, whole, for a run's details: the agent and its session first when known, then where from, then its address. */
 export function askedSaid(asker: Asker): string {
-  return asker.agent || asker.session ? `${whoAsked(asker)}, ${asker.said}` : asker.said
+  const who = asker.agent || asker.session ? `${whoAsked(asker)}, ${asker.said}` : asker.said
+  const address = addressSaid(asker)
+  return address ? `${who}; send_message address ${address}` : who
 }
 
 /** A place, as a person reads it: "Kehikko › queue on "Wide"". Pure: the doors pass the host's place. */
