@@ -84,8 +84,9 @@ export const DECLARED: Manifest = manifestSchema.parse({
   icon: 'lucide:timer',
   version: VERSION,
   /* The format of what this module keeps under `.kehikot/`. Raise it only in
-     the release that first writes data an older release cannot read. */
-  dataVersion: 1,
+     the release that first writes data an older release cannot read.
+     2: on the tree of spaces, the runs are Root's (`store.ts`). */
+  dataVersion: 2,
   summary: 'One queue for heavy work every session on this computer asks for (test suites, builds, other resource-intensive commands), started when there\'s room.',
   /* Where a host files this module in its list, most fitting first. The words are `TAGS` in the protocol. */
   tags: ['tests', 'build', 'agents'],

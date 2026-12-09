@@ -2,8 +2,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { KEHIKOT_DIR, moduleDir, moduleFile, type RunResult } from 'kehikot-module-protocol'
-import { writeRuns } from 'kehikot-module-protocol/serve'
+import { KEHIKOT_DIR, type RunResult } from 'kehikot-module-protocol'
+import { rootModuleSpace, writeRuns } from 'kehikot-module-protocol/serve'
 
 import { ID } from './manifest.ts'
 
@@ -16,6 +16,11 @@ import { ID } from './manifest.ts'
  * Written only into a folder that is already a Kehikot project (it has `.kehikot/`): a run from a
  * folder nobody opened in Kehikot is still run, it only has nowhere to be shown. The folder gets a
  * `.gitignore` of its own, because a run result is this machine's news and not the project's history.
+ *
+ * Runs are the whole project's, so once the host has moved the project's `.kehikot` to the tree of
+ * spaces they are Root's: `.kehikot/modules/queue/`. The flat folder moves there on the first publish
+ * after that, once and whole, switched by `moved.json`, and is kept untouched for the person to remove:
+ * the protocol's `rootModuleSpace`, one call.
  */
 export const RUNS_IGNORE = '# Runs queued on this computer: not the project\'s history.\nruns.json\nruns.json.*\n'
 
@@ -69,15 +74,14 @@ export function projectOf(cwd: string): string | null {
 export function publish(projectPath: string, runs: readonly RunResult[]): string | null {
   try {
     if (!isProject(projectPath)) return null
-    writeRuns(projectPath, ID, runs)
-    const dir = moduleDir(projectPath, ID)
-    const ignore = dir ? join(dir, '.gitignore') : null
-    if (ignore && (!existsSync(ignore) || readFileSync(ignore, 'utf8') !== RUNS_IGNORE)) writeFileSync(ignore, RUNS_IGNORE)
+    const at = rootModuleSpace(projectPath, ID)
+    if (at === null) return null
+    if ('refused' in at) return at.refused
+    writeRuns(projectPath, ID, runs, { space: at.space })
+    const ignore = join(at.dir, '.gitignore')
+    if (!existsSync(ignore) || readFileSync(ignore, 'utf8') !== RUNS_IGNORE) writeFileSync(ignore, RUNS_IGNORE)
     return null
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
 }
-
-/** Where a project's run results are, for the words. */
-export const runsFileOf = (projectPath: string) => moduleFile(projectPath, ID, 'runs')
