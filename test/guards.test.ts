@@ -7,7 +7,7 @@ import { guardDecision, manifestSchema, type PlacedGuard } from 'kehikot-module-
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
 import { escaped, planOf, simpleCommands } from '../bin/guard-plan.ts'
-import { guardSettingsOf, guardsFor } from '../queue/guards.ts'
+import { guardSettingsOf, guardsFor, WAITING_SAYS } from '../queue/guards.ts'
 import { MANIFEST } from '../doors.ts'
 import { cliDoor } from '../queue/cli-door.ts'
 import { cliToken } from '../queue/machine.ts'
@@ -36,6 +36,11 @@ describe('Queue\'s guards, as the agent modules enforce them', () => {
     expect(guards[0]!.rewrite).toBe(`'${CLI}' run --guard -- sh -c {command}`)
     expect(guards[1]!.rewrite).toBe(`'${CLI}' lease dev --guard -- sh -c {command}`)
     expect(manifestSchema.parse({ ...MANIFEST, guards }).guards).toHaveLength(3)
+  })
+  test('a refused wait points at what wakes a session for CI instead of a loop (Jalez/kehikko#567)', () => {
+    const said = decide('until glab ci status | grep -q passed; do sleep 60; done')
+    expect(said).toMatchObject({ action: 'deny', why: WAITING_SAYS })
+    expect(WAITING_SAYS).toContain('call watch with about.ref and end your turn')
   })
   test('the served manifest declares them', () => {
     expect(MANIFEST.guards?.map((one) => one.id)).toEqual(['heavy', 'dev', 'waiting'])
