@@ -17,3 +17,6 @@ permissions:
 jobs:
   release:
     uses: Jalez/kehikko-desktop/.github/workflows/module-release.yml@main
+    secrets:
+      FEED_APP_CLIENT_ID: ${{ secrets.FEED_APP_CLIENT_ID }}
+      FEED_APP_PRIVATE_KEY: ${{ secrets.FEED_APP_PRIVATE_KEY }}
