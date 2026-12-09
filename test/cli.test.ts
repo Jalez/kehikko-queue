@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { beforeInfo, registryDir } from 'kehikot-module-protocol/serve'
 
-import { autoLabel, detachedLine, exitFor, machineDir, parse, queueDir, where } from '../bin/kehikot-queue.ts'
+import { autoLabel, carrying, detachedLine, exitFor, launchSecretOf, machineDir, parse, queueDir, where } from '../bin/kehikot-queue.ts'
 import { noticeFor, notify } from '../doors.ts'
 import { Reports } from '../queue/reports.ts'
 import { cliDoor } from '../queue/cli-door.ts'
@@ -269,6 +269,53 @@ describe('where the CLI and the queue look for Kehikot\'s folder', () => {
     expect(serverQueueDir({ XDG_DATA_HOME: data }, 'linux')).toBe(join(data, 'kehikot', 'queue'))
     expect(serverQueueDir({ XDG_DATA_HOME: data }, 'darwin')).toBe(join(homedir(), 'Library', 'Application Support', 'Kehikot', 'queue'))
     expect(serverQueueDir({ KEHIKOT_QUEUE_DIR: data }, 'linux')).toBe(data)
+  })
+})
+
+describe('the launch secret (protocol 2.148.0)', () => {
+  const SECRET = 'a'.repeat(43)
+
+  test('from the environment Kehikot started the program with, else the file its host keeps', () => {
+    expect(launchSecretOf({ KEHIKOT_LAUNCH_SECRET: SECRET, KEHIKOT_MODULES_DIR: scratch() })).toBe(SECRET)
+    const dir = scratch()
+    writeFileSync(join(dir, '4170'), `${SECRET}\n`)
+    expect(launchSecretOf({ KEHIKOT_LAUNCH_DIR: dir, KEHIKOT_ORIGINS: 'http://127.0.0.1:4170' })).toBe(SECRET)
+    expect(launchSecretOf({ KEHIKOT_LAUNCH_DIR: dir, KEHIKOT_ORIGINS: 'http://127.0.0.1:4171' })).toBeNull()
+  })
+
+  test('something that is not a secret is none, never a weak key', () => {
+    const dir = scratch()
+    writeFileSync(join(dir, '4170'), 'short')
+    expect(launchSecretOf({ KEHIKOT_LAUNCH_SECRET: 'short', KEHIKOT_LAUNCH_DIR: dir, KEHIKOT_ORIGINS: 'http://127.0.0.1:4170' })).toBeNull()
+  })
+
+  test('without a secret (an older host) a request is sent as it was', () => {
+    const init = { method: 'POST', headers: { 'x-kehikot-queue-token': 't' } }
+    expect(carrying(init, null)).toBe(init)
+    const carried = new Headers(carrying(init, SECRET)!.headers)
+    expect(carried.get('authorization')).toBe(`Bearer ${SECRET}`)
+    expect(carried.get('x-kehikot-queue-token')).toBe('t')
+  })
+
+  test('the CLI carries it on every request, and on none without it', async () => {
+    const heard: (string | null)[] = []
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        heard.push(request.headers.get('authorization'))
+        if (new URL(request.url).pathname === '/healthz') return Response.json({ ok: true, id: 'kehikot.queue' })
+        return Response.json({ runs: [] })
+      },
+    })
+    cleanup.push(() => server.stop(true))
+    const env = { KEHIKOT_QUEUE_URL: `http://127.0.0.1:${server.port}`, KEHIKOT_QUEUE_DIR: scratch(), KEHIKOT_MODULES_DIR: scratch(), KEHIKOT_LAUNCH_DIR: scratch() }
+    expect((await cli(['status'], { ...env, KEHIKOT_LAUNCH_SECRET: SECRET })).code).toBe(0)
+    expect(heard.length).toBeGreaterThan(1)
+    expect(heard.every((said) => said === `Bearer ${SECRET}`)).toBe(true)
+    heard.length = 0
+    expect((await cli(['status'], env)).code).toBe(0)
+    expect(heard.every((said) => said === null)).toBe(true)
   })
 })
 
