@@ -30,7 +30,8 @@ export const HEAVY_SCRIPTS = [
 export const ALWAYS_DIRECT = ['tsc --version', 'tsc -v', 'tsc --help', 'vitest --version', 'jest --version', 'playwright --version', 'bun test --help'] as const
 
 /** Commands that wait: refused (`deny`) wherever an agent types them, as `bin/waiting.ts` refuses them in a run (issue #48). */
-const WAITING_SAYS = 'Not run: it sleeps, polls or reads the load. The queue already waits for a quiet machine, so queue the real work and let it decide when it starts.'
+/* A CI pipeline is no work on this computer: Kehikot's own `watch` (about.ref) wakes the session once when it finishes (Jalez/kehikko#567). */
+export const WAITING_SAYS = 'Not run: it sleeps, polls or reads the load. Queue the real work; the queue waits for a quiet machine. To wait for CI, call watch with about.ref and end your turn.'
 export const WAITING_COMMANDS = ['sleep', 'usleep', 'watch', 'until', 'while true', 'while :', 'uptime', 'sysctl vm.loadavg', 'sysctl -n vm.loadavg', 'cat /proc/loadavg'] as const
 
 export const DEV_COMMANDS = ['vite', 'next dev', 'astro dev', 'nuxt dev', 'webpack serve', 'webpack-dev-server'] as const
