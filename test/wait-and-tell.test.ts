@@ -31,7 +31,7 @@ let q: Queue
 let ended: Array<{ id: string; watched: boolean }>
 beforeEach(() => {
   ended = []
-  q = new Queue({ dir: scratch(), capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0, ended: (run, watched) => ended.push({ id: run.id, watched }) })
+  q = new Queue({ dir: scratch(), capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run, watched) => ended.push({ id: run.id, watched }) })
 })
 afterEach(() => {
   q.stop()
@@ -71,7 +71,7 @@ describe('the queue says when a run ends, and whether anyone waited on it', () =
     expect(ended).toEqual([{ id: one.id, watched: true }, { id: two.id, watched: false }])
   })
   test('the asker’s own cancel is not news; the person’s is', () => {
-    const held = new Queue({ dir: scratch(), capacity: () => ({ most: 0, loadAbove: 100, waitMs: 600_000 }), load: () => 0, ended: (run, watched) => ended.push({ id: run.id, watched }) })
+    const held = new Queue({ dir: scratch(), capacity: () => ({ most: 0, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run, watched) => ended.push({ id: run.id, watched }) })
     const mine = held.enqueue(ask(['true']))
     const theirs = held.enqueue(ask(['true']))
     held.cancel(mine.id, { token: PLACE })

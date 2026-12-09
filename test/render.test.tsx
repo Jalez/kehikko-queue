@@ -24,7 +24,7 @@ const host = (over: Partial<Host> = {}): Host => ({
   ...over,
 })
 
-const machine = { cores: 12, load: 3.2, most: 2, loadAbove: 9, waitMinutes: 10 }
+const machine = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
 
 function fakeApi(runs: Overview['runs']) {
   const said: string[] = []
@@ -96,7 +96,7 @@ describe('the Queue page', () => {
     /* No output is open inline, whatever the state: each row has an Output button and the drawer is closed. */
     expect(screen.queryAllByTestId('output')).toHaveLength(0)
     expect(screen.getAllByRole('button', { name: /^Output of / })).toHaveLength(3)
-    expect(screen.getByTestId('machine').textContent).toContain('12 cores · load 3.2 · at most 2 at once')
+    expect(screen.getByTestId('machine').textContent).toContain('12 cores · CPU 38% busy · load 3.2 · memory pressure normal · at most 2 at once')
   })
 
   test('finished: the latest ten, failing ones first among them; the rest folded into one line that unfolds on a press', async () => {
@@ -252,7 +252,7 @@ describe('opening a run', () => {
 
 
 describe('a queue out of reach is never drawn as zero (issue #47)', () => {
-  const idle = { cores: 12, load: 3.2, most: 2, loadAbove: 9, waitMinutes: 10 }
+  const idle = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
 
   test('the server stops answering after a read: the last numbers stay, greyed, with a sentence and their age', async () => {
     let t = 10 * 60_000

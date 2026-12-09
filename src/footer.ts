@@ -3,7 +3,8 @@ import { LIMITS, footerItemsSchema, type FooterItem } from 'kehikot-module-proto
 import type { RunView } from '../queue/queue.ts'
 import type { LeaseView } from '../queue/leases.ts'
 import { whoAsked } from '../queue/who.ts'
-import { counts, holding, loadAgainst, queueLine, queueNow, queueSaid, recentResults, resultsSaid, strainSaid } from './glance.ts'
+import { cpuBusy } from '../queue/busy.ts'
+import { counts, cpuAgainst, holding, queueLine, queueNow, queueSaid, recentResults, resultsSaid, strainSaid } from './glance.ts'
 import type { Machine } from './wire/api.ts'
 
 /**
@@ -13,7 +14,8 @@ import type { Machine } from './wire/api.ts'
  * nothing is pressable.
  *
  * - the queue: how many are waiting, and how many running (of the most at once, in its tooltip);
- * - the load against the limit above which new runs wait, a meter, critical while it holds runs;
+ * - how busy the CPU is against the limit above which new runs wait, a meter, critical while the CPU or
+ *   memory pressure holds runs, warn at high memory pressure;
  * - the latest results, in words, warn when one failed;
  * - what went wrong reading the queue, when it did.
  *
@@ -62,17 +64,19 @@ export function footerItems({ runs, machine, trouble, leases = [] }: FooterState
       tooltip: cut(leased.map((lease) => `${lease.label} on port ${lease.port}, leased by ${whoAsked(lease.asker)}`).join('; '), LIMITS.FOOTER_TOOLTIP),
     })
   }
-  const held = holding(machine)
-  const share = machine.loadAbove > 0 ? Math.min(1, Math.max(0, machine.load / machine.loadAbove)) : 1
+  const running = now.running
+  const held = holding(machine, running)
+  const limit = 100 - machine.idleAbove
+  const share = machine.idle === null ? 0 : limit > 0 ? Math.min(1, Math.max(0, cpuBusy(machine.idle) / limit)) : 1
   items.push({
     kind: 'meter',
     id: 'load',
-    label: 'Load',
+    label: 'CPU',
     value: share,
-    text: cut(`${loadAgainst(machine)}${held ? ' held' : ''}`, LIMITS.FOOTER_METER_TEXT),
-    level: held ? 'critical' : share >= 0.8 ? 'warn' : 'normal',
+    text: cut(`${cpuAgainst(machine)}${held ? ' held' : ''}`, LIMITS.FOOTER_METER_TEXT),
+    level: held ? 'critical' : share >= 0.8 || machine.pressure === 'warn' ? 'warn' : 'normal',
     align: 'center',
-    tooltip: cut(strainSaid(machine, machine.samples ?? []), LIMITS.FOOTER_TOOLTIP),
+    tooltip: cut(strainSaid(machine, machine.samples ?? [], running), LIMITS.FOOTER_TOOLTIP),
   })
   const results = recentResults(runs)
   if (results.length) {

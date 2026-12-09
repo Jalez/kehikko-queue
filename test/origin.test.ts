@@ -22,7 +22,7 @@ beforeEach(() => {
   project = join(root, 'proj')
   mkdirSync(join(project, 'packages', 'a'), { recursive: true })
   Bun.spawnSync(['git', 'init', '-q', '-b', 'feature-x', project])
-  q = new Queue({ dir: (mkdirSync(dir), dir), capacity: () => ({ most: 0, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+  q = new Queue({ dir: (mkdirSync(dir), dir), capacity: () => ({ most: 0, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
 })
 afterEach(() => {
   q.stop()

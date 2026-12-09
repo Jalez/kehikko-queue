@@ -13,16 +13,18 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   build or a task is published to other modules as `other`.
 
 - **When a run starts.** At most a few at once (Settings › Modules › Queue › *Runs at once*;
-  automatic is one per six cores, 2 on a 12-core Mac). No new run starts while the 1-minute load average is
-  above *Pause new runs above load* — the load itself, the number the Load chart draws (automatic: three
-  quarters of the cores, 9 on 12 cores) — but a run that has waited *Start anyway after*
-  (10 minutes) starts as soon as a slot is free, oldest first, so nothing waits forever.
+  automatic is one per six cores, 2 on a 12-core Mac). No new run starts while less of the CPU is idle
+  than *Start new runs while CPU idle is at least* (automatic: 30%, over the last few seconds), or while
+  macOS reports critical memory pressure; at a memory-pressure warning, only half of Runs at once start.
+  The 1-minute load average is shown but decides nothing: on macOS it counts threads waiting on the
+  disk, and stood far above the cores while the CPU was mostly idle. A run that has waited *Start
+  anyway after* (10 minutes) starts as soon as a slot is free, oldest first, so nothing waits forever.
 - **Who goes first.** A `push` (a pre-push hook a person is waiting on) before every other kind; first come first served within each. You can move a waiting run up, down or to the top,
   and cancel any run, on the page.
 - **At a glance.** The top of the page is two tiles, each a number in words and a small live chart:
   Waiting (how many runs are in line right now, with the running as a second, dashed line; the last
-  30 minutes) and Load (the 1-minute load against the limit above which new runs wait; the last
-  5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
+  30 minutes) and CPU (how busy the CPU is against the limit above which new runs wait, the load beside
+  it as a number; the last 5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
 - **More as the container grows.** Narrow or short, one line per run, which opens its drawer (details,
   output, cancel). With room, each run's row with its kind, the jump into where it came from, its
   buttons and its output; roomier still, the session and epic it came from, the change or issue it is
@@ -100,7 +102,7 @@ Code) is told when it exits and sees its output; an agent module whose shell too
 `KEHIKOT_DETACH=1 KEHIKOT_PLACE=<the session's token>` in front of the rewritten command. Light work
 under `--guard` still runs at once. Neither variable reaches the run's environment.
 
-**Limits by kind.** Besides "Runs at once" and the load guard, each kind has its own limit,
+**Limits by kind.** Besides "Runs at once" and the CPU and memory guard, each kind has its own limit,
 machine-wide, in Kehikot's Settings › Modules: e2e (Playwright) 1, typecheck 1, test suites 2, builds
 1, other tasks 2. A run whose kind is full waits, and the next in line whose kind has room starts.
 

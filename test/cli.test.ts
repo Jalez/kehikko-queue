@@ -63,7 +63,7 @@ describe('through the queue', () => {
   test('waits, prints the output, and exits with the run\'s own exit code', async () => {
     const queueDir = scratch()
     const token = cliToken(queueDir)
-    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 1, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 1, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
     const door = cliDoor({ queue: () => q, token: () => token, everyMs: 50 })
     const server = Bun.serve({
       hostname: '127.0.0.1',
@@ -115,8 +115,8 @@ describe('--detach: queued, and the command returns at once (a shell tool that c
     const reports = new Reports({ send: (to, body) => notify(to, body, fake), windowMs: 0 }, noticeFor)
     const q = new Queue({
       dir: join(queueDir, 'state'),
-      capacity: () => ({ most: capacity, loadAbove: 100, waitMs: 600_000 }),
-      load: () => 0,
+      capacity: () => ({ most: capacity, idleAbove: 30, waitMs: 600_000 }),
+      busy: () => ({ load: 0, idle: null, pressure: null }),
       ended: (run, watched) => {
         ended.push(run)
         reports.ended(run, watched)

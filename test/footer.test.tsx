@@ -10,10 +10,10 @@ import { aRun } from './inbox.test.ts'
 
 afterEach(cleanup)
 
-const machine = { cores: 12, load: 3.2, most: 2, loadAbove: 9, waitMinutes: 10 }
+const machine = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
 
 describe('the footer', () => {
-  test('says running, waiting, load and the latest results in words; nothing pressable', () => {
+  test('says running, waiting, the CPU and the latest results in words; nothing pressable', () => {
     const runs = [
       aRun({ id: 'w1', state: 'queued', startedAt: null, finishedAt: null, exit: null, position: 1 }),
       aRun({ id: 'u1', state: 'running', finishedAt: null, exit: null }),
@@ -22,7 +22,7 @@ describe('the footer', () => {
     ]
     const items = footerItems({ runs, machine, trouble: null })
     expect(items.find((i) => i.id === 'queue')).toMatchObject({ kind: 'text', text: '1 waiting · 1 running' })
-    expect(items.find((i) => i.id === 'load')).toMatchObject({ kind: 'meter', label: 'Load', text: '3.2 / 9', level: 'normal' })
+    expect(items.find((i) => i.id === 'load')).toMatchObject({ kind: 'meter', label: 'CPU', text: '38% / 70%', level: 'normal' })
     expect(items.find((i) => i.id === 'results')).toMatchObject({ kind: 'text', text: '1 passed · 1 failed', level: 'warn', optional: true })
     expect(items.every((i) => i.kind === 'text' || i.kind === 'meter')).toBe(true)
   })
@@ -35,9 +35,12 @@ describe('the footer', () => {
     expect(items.find((i) => i.id === 'leases')).toMatchObject({ kind: 'text', text: '1 of 3 dev server', tooltip: 'app: bun run dev on port 5281, leased by session abcdef12' })
   })
 
-  test('a load above the limit is critical and says held; no results yet, no results item', () => {
-    const items = footerItems({ runs: [], machine: { ...machine, load: 10 }, trouble: null })
-    expect(items.find((i) => i.id === 'load')).toMatchObject({ value: 1, level: 'critical', text: '10 / 9 held' })
+  test('a CPU busier than the limit is critical and says held; no results yet, no results item', () => {
+    const items = footerItems({ runs: [], machine: { ...machine, idle: 10 }, trouble: null })
+    expect(items.find((i) => i.id === 'load')).toMatchObject({ value: 1, level: 'critical', text: '90% / 70% held' })
+    /* Memory pressure: critical holds, however idle the CPU; a warning warns. */
+    expect(footerItems({ runs: [], machine: { ...machine, pressure: 'critical' }, trouble: null }).find((i) => i.id === 'load')).toMatchObject({ level: 'critical', text: '38% / 70% held' })
+    expect(footerItems({ runs: [], machine: { ...machine, pressure: 'warn' }, trouble: null }).find((i) => i.id === 'load')).toMatchObject({ level: 'warn', text: '38% / 70%' })
     expect(items.some((i) => i.id === 'results')).toBe(false)
     expect(items.find((i) => i.id === 'queue')).toMatchObject({ text: 'none waiting · 0 running' })
   })

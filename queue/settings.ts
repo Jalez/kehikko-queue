@@ -1,14 +1,14 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { availableParallelism, loadavg } from 'node:os'
+import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 
 import { defaultCapacity, type Capacity } from './schedule.ts'
 import { LIMIT_DEFAULTS, LIMITED, type Limited } from './kinds.ts'
-import { autoLoad, kindKey, LEASES_DEFAULT, LOAD_KEY, settingsFor } from './fields.ts'
+import { IDLE_DEFAULT, IDLE_KEY, kindKey, LEASES_DEFAULT, settingsFor } from './fields.ts'
+import { OLD_LOAD_KEYS } from './load.ts'
+import { busyReader } from './sample.ts'
 
 const KIND_KEYS = LIMITED.map(kindKey)
-
-export type Values = { most: number; load: number; wait: number }
 
 const file = (dir: string) => join(dir, 'settings.json')
 
@@ -32,11 +32,11 @@ export function writeValue(dir: string, key: string, value: unknown): string | n
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'That is a number.'
   if (key === 'most' && (!Number.isInteger(value) || value < 0 || value > 64)) return 'Runs at once is a whole number from 0 to 64.'
-  if (key === LOAD_KEY && (value < 0 || value > 1024)) return 'Pause new runs above load is a load from 0 to 1024 (0: Queue decides).'
+  if (key === IDLE_KEY && (value < 0 || value > 95)) return 'CPU idle to start new runs is a percent from 0 to 95 (0: Queue decides).'
   if (key === 'wait' && (value < 0 || value > 24 * 60)) return 'Start anyway after is from 0 to 1440 minutes.'
   if (KIND_KEYS.includes(key) && (!Number.isInteger(value) || value < 0 || value > 64)) return 'A limit for a kind is a whole number from 0 to 64 (0: none of its own).'
   if (key === 'leases' && (!Number.isInteger(value) || value < 0 || value > 32)) return 'Dev servers at once is a whole number from 0 to 32.'
-  if (!['most', LOAD_KEY, 'wait', 'leases', ...KIND_KEYS].includes(key)) return 'There is no such setting.'
+  if (!['most', IDLE_KEY, 'wait', 'leases', ...KIND_KEYS].includes(key)) return 'There is no such setting.'
   return save(dir, key, value)
 }
 
@@ -53,17 +53,15 @@ function writeValues(dir: string, next: Record<string, unknown>): void {
 }
 
 /**
- * Before 0.20.3, the load limit was kept per core (`load`, 0.75), while the chart, the footer and the
- * queue's reasons all said the load itself (9 on 12 cores): two numbers for one limit. It is now the
- * load itself (`load_above`). A kept `load` becomes `load_above` on this computer's cores, once, and
- * goes. Pure but for the file; answers whether it moved anything.
+ * Before 0.20.19, new runs waited on the load average (`load` per core, then `load_above`). On macOS
+ * that counts threads waiting on the disk and held runs while the CPU was mostly idle, so the queue
+ * decides by CPU idle and memory pressure now (`busy.ts`), and the old limit means nothing: dropped,
+ * once. Answers whether it moved anything.
  */
-export function migrateValues(dir: string, cores: number): boolean {
+export function migrateValues(dir: string): boolean {
   const values = readValues(dir)
-  if (!('load' in values)) return false
-  const { load, ...rest } = values
-  if (typeof rest[LOAD_KEY] !== 'number' && typeof load === 'number' && Number.isFinite(load) && load > 0) rest[LOAD_KEY] = Math.round(load * cores * 10) / 10
-  writeValues(dir, rest)
+  if (!OLD_LOAD_KEYS.some((key) => key in values)) return false
+  writeValues(dir, Object.fromEntries(Object.entries(values).filter(([key]) => !(OLD_LOAD_KEYS as readonly string[]).includes(key))))
   return true
 }
 
@@ -82,12 +80,11 @@ export function capacityOf(values: Record<string, unknown>, cores: number): Capa
   const auto = defaultCapacity(cores)
   const number = (key: string) => (typeof values[key] === 'number' && Number.isFinite(values[key]) ? (values[key] as number) : null)
   const most = number('most')
-  const above = number(LOAD_KEY)
-  const legacy = number('load')
+  const idle = number(IDLE_KEY)
   const wait = number('wait')
   return {
     most: most && most >= 1 ? Math.floor(most) : auto.most,
-    loadAbove: above && above > 0 ? above : legacy && legacy > 0 ? Math.round(legacy * cores * 100) / 100 : autoLoad(cores),
+    idleAbove: idle && idle > 0 && idle <= 95 ? idle : IDLE_DEFAULT,
     waitMs: wait !== null && wait >= 0 ? wait * 60_000 : auto.waitMs,
     perKind: perKindOf(values),
   }
@@ -112,4 +109,5 @@ export function leasesOf(values: Record<string, unknown>): number {
 export const cores = () => availableParallelism()
 /** This computer's settings: read the cores here, on the server, never in a file the page imports. */
 export const SETTINGS = settingsFor(cores())
-export const loadNow = () => loadavg()[0] ?? 0
+/** How busy this computer is now (`busy.ts`): one CPU sampler and one memory-pressure reader for the process. */
+export const busyNow = busyReader()

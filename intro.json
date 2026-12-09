@@ -44,9 +44,9 @@
     },
     {
       "title": "Waiting, Load, then every run",
-      "body": "The tiles say how many are waiting in line and how many run, and the computer's load against the line above which new runs wait. Below them, Waiting, Running and Finished.",
+      "body": "The tiles say how many are waiting in line and how many run, and how busy the computer's CPU is against the line above which new runs wait. Below them, Waiting, Running and Finished.",
       "art": {
-        "label": "Queue's two tiles at the top, the load nearing its dashed limit, and the runs grouped below",
+        "label": "Queue's two tiles at the top, the CPU nearing its dashed limit, and the runs grouped below",
         "shapes": [
           { "kind": "pane", "x": 20, "y": 4, "w": 280, "h": 142 },
           { "kind": "box", "x": 28, "y": 20, "w": 86, "h": 46, "round": 3, "tone": "card" },

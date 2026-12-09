@@ -1,5 +1,5 @@
 import { kindSaid } from '../queue/kinds.ts'
-import { loadLimitSaid, loadText } from '../queue/load.ts'
+import { busySaid, cpuBusy, heldBy, idleLimitSaid } from '../queue/busy.ts'
 import type { RunView } from '../queue/queue.ts'
 import type { Machine, Sample } from './wire/api.ts'
 
@@ -86,23 +86,28 @@ export function queueSaid(now: QueueNow): string {
 
 /* ---- the strain ---- */
 
-/** Whether the load holds new runs back: above the limit, nothing new starts until a run has waited its longest. */
-export const holding = (machine: Pick<Machine, 'load' | 'loadAbove'>): boolean => machine.load > machine.loadAbove
+type Strained = Pick<Machine, 'load' | 'idle' | 'pressure' | 'idleAbove' | 'most'>
 
-export function strainSaid(machine: Pick<Machine, 'load' | 'loadAbove' | 'cores'>, samples: readonly Sample[]): string {
-  const now = `Load ${loadText(machine.load)}. ${loadLimitSaid(machine.loadAbove, machine.cores)}`
-  const held = holding(machine) ? ', so new runs are being held' : ''
-  if (samples.length < 2) return `${now}${held}.`
-  const loads = samples.map((one) => one.load)
+/** What holds new runs back now (`heldBy`: CPU, memory pressure), in a few words, or null: nothing new starts until a run has waited its longest. */
+export const holding = (machine: Strained, running = 0): string | null => heldBy(machine, machine.idleAbove, running, machine.most)
+
+/** The samples whose CPU was read. */
+export const cpuSamples = (samples: readonly Sample[]): Array<Sample & { cpu: number }> => samples.filter((one): one is Sample & { cpu: number } => typeof one.cpu === 'number')
+
+export function strainSaid(machine: Strained, samples: readonly Sample[], running = 0): string {
+  const held = holding(machine, running)
+  const now = `${busySaid(machine)}. ${idleLimitSaid(machine.idleAbove)}${held ? `; new runs are held: ${held}` : ''}`
+  const cpu = cpuSamples(samples).map((one) => one.cpu)
+  if (cpu.length < 2) return `${now}.`
   const minutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at) / 60_000))
-  return `${now}${held}. Over the last ${minutes} min it went from ${loadText(Math.min(...loads))} to ${loadText(Math.max(...loads))}.`
+  return `${now}. Over the last ${minutes} min the CPU went from ${Math.min(...cpu)}% to ${Math.max(...cpu)}% busy.`
 }
 
-/** The Load tile's number and the footer meter's text: "6.3 / 9", the load against its limit, in one unit. */
-export const loadAgainst = (machine: Pick<Machine, 'load' | 'loadAbove'>): string => `${loadText(machine.load)} / ${loadText(machine.loadAbove)}`
+/** The CPU tile's number and the footer meter's text: "38% / 70%", how busy the CPU is against its limit. */
+export const cpuAgainst = (machine: Pick<Machine, 'idle' | 'idleAbove'>): string => `${machine.idle === null ? '–' : `${cpuBusy(machine.idle)}%`} / ${Math.round(100 - machine.idleAbove)}%`
 
 /** What pressing a chart says it does, as its tooltip's last line and its label's end. */
-export const CHART_HINTS = { load: 'Change the load limit…', queue: 'Change runs at once…' } as const
+export const CHART_HINTS = { cpu: 'Change the CPU limit…', queue: 'Change runs at once…' } as const
 
 /** The queue's footer text and its tile's words: "2 waiting · 1 running". */
 export const queueLine = (now: Pick<QueueNow, 'running' | 'waiting'>): string => `${now.waiting ? `${now.waiting} waiting` : 'none waiting'} · ${now.running} running`
@@ -277,8 +282,9 @@ export function queueTip(point: QueuePoint, most: number): Tip {
   }
 }
 
-export function loadTip(point: Sample, machine: Pick<Machine, 'loadAbove'>): Tip {
-  return { value: `Load ${loadText(point.load)}`, detail: point.load > machine.loadAbove ? 'Holding new runs' : `Paused above ${loadText(machine.loadAbove)}`, note: clock(point.at) }
+export function cpuTip(point: Sample & { cpu: number }, machine: Pick<Machine, 'idleAbove'>): Tip {
+  const limit = Math.round(100 - machine.idleAbove)
+  return { value: `CPU ${point.cpu}% busy`, detail: point.cpu > limit ? 'Holding new runs' : `Paused above ${limit}%`, note: `${clock(point.at)} · load ${Math.round(point.load * 10) / 10}` }
 }
 
 

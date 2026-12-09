@@ -29,7 +29,7 @@ const scratch = () => {
   return dir
 }
 const queueIn = (dir = scratch(), most = 6) => {
-  const q = new Queue({ dir, capacity: () => ({ most, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+  const q = new Queue({ dir, capacity: () => ({ most, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
   cleanup.push(() => q.stop())
   return q
 }
@@ -241,7 +241,7 @@ describe('kehikot-queue cancel', () => {
   function serve() {
     const queueDir = scratch()
     const token = cliToken(queueDir)
-    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 6, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 6, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
     const door = cliDoor({ queue: () => q, token: () => token, ask: () => ({ fetch: host(MINE), env: { KEHIKOT_ORIGINS: 'http://127.0.0.1:9' }, keepMs: 0 }) })
     const server = Bun.serve({
       hostname: '127.0.0.1',

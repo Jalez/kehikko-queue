@@ -10,6 +10,10 @@ import { decide, priorityOf, waitingSaid, type Capacity, type Waiting } from '..
 import { capacityOf, leasesOf, perKindOf, readValues, SETTINGS, writeValue } from '../queue/settings.ts'
 import { whoAsked } from '../queue/who.ts'
 import type { Spawner } from '../queue/runner.ts'
+import type { Busy } from '../queue/busy.ts'
+
+const CALM: Busy = { load: 0, idle: null, pressure: null }
+const SWAMPED: Busy = { load: 99, idle: 0, pressure: 'critical' }
 
 const made: string[] = []
 afterEach(() => {
@@ -21,7 +25,7 @@ const scratch = () => {
   return dir
 }
 
-const cap: Capacity = { most: 6, loadAbove: 100, waitMs: 600_000, perKind: { ...LIMIT_DEFAULTS } }
+const cap: Capacity = { most: 6, idleAbove: 30, waitMs: 600_000, perKind: { ...LIMIT_DEFAULTS } }
 const w = (id: string, kind: string, queuedAt: number): Waiting => ({ id, kind, pri: priorityOf(kind), rank: queuedAt, queuedAt })
 
 describe('kinds: typecheck and e2e, and their other words', () => {
@@ -48,29 +52,29 @@ describe('per-kind limits, machine-wide', () => {
   })
   test('a second typecheck waits while one runs; the test suite behind it starts instead', () => {
     const waiting = [w('t2', 'typecheck', 1), w('v1', 'verify', 2)]
-    expect(decide(waiting, [{ kind: 'typecheck' }], 0, 10, cap)).toEqual({ start: 'v1', overdue: false })
-    expect(decide([w('t2', 'typecheck', 1)], [{ kind: 'typecheck' }], 0, 10, cap)).toEqual({ start: null, why: expect.stringContaining('as many at once') })
+    expect(decide(waiting, [{ kind: 'typecheck' }], CALM, 10, cap)).toEqual({ start: 'v1', overdue: false })
+    expect(decide([w('t2', 'typecheck', 1)], [{ kind: 'typecheck' }], CALM, 10, cap)).toEqual({ start: null, why: expect.stringContaining('as many at once') })
   })
   test('two test suites at once, a third waits; other counts as a task', () => {
-    expect(decide([w('v3', 'verify', 1)], [{ kind: 'verify' }, { kind: 'verify' }], 0, 10, cap).start).toBeNull()
-    expect(decide([w('o', 'other', 1)], [{ kind: 'task' }, { kind: 'other' }], 0, 10, cap).start).toBeNull()
-    expect(decide([w('p', 'push', 1)], [{ kind: 'verify' }, { kind: 'verify' }], 0, 10, cap).start).toBe('p')
+    expect(decide([w('v3', 'verify', 1)], [{ kind: 'verify' }, { kind: 'verify' }], CALM, 10, cap).start).toBeNull()
+    expect(decide([w('o', 'other', 1)], [{ kind: 'task' }, { kind: 'other' }], CALM, 10, cap).start).toBeNull()
+    expect(decide([w('p', 'push', 1)], [{ kind: 'verify' }, { kind: 'verify' }], CALM, 10, cap).start).toBe('p')
   })
   test('the overall limit still holds over the kinds', () => {
-    expect(decide([w('b', 'build', 1)], [{ kind: 'verify' }], 0, 10, { ...cap, most: 1 }).start).toBeNull()
+    expect(decide([w('b', 'build', 1)], [{ kind: 'verify' }], CALM, 10, { ...cap, most: 1 }).start).toBeNull()
   })
   test('a kind\'s limit of 0 is no limit of its own', () => {
-    expect(decide([w('t2', 'typecheck', 1)], [{ kind: 'typecheck' }], 0, 10, { ...cap, perKind: { ...cap.perKind, typecheck: 0 } }).start).toBe('t2')
+    expect(decide([w('t2', 'typecheck', 1)], [{ kind: 'typecheck' }], CALM, 10, { ...cap, perKind: { ...cap.perKind, typecheck: 0 } }).start).toBe('t2')
   })
   test('the overdue bound does not break a kind\'s limit', () => {
     const waiting = [w('e2', 'e2e', 0), w('v', 'verify', 1)]
-    expect(decide(waiting, [{ kind: 'e2e' }], 500, 11 * 60_000, cap)).toEqual({ start: 'v', overdue: true })
+    expect(decide(waiting, [{ kind: 'e2e' }], SWAMPED, 11 * 60_000, cap)).toEqual({ start: 'v', overdue: true })
   })
   test('a waiting run says its place and what it waits for', () => {
     const waiting = [w('t2', 'typecheck', 1)]
-    expect(waitingSaid('t2', waiting, [{ kind: 'typecheck' }], 0, 10, cap)).toBe('Next: waiting for the typecheck run running to finish (1 typecheck at once).')
+    expect(waitingSaid('t2', waiting, [{ kind: 'typecheck' }], CALM, 10, cap)).toBe('Next: waiting for the typecheck run running to finish (1 typecheck at once).')
     const two = [w('a', 'verify', 1), w('b', 'verify', 2)]
-    expect(waitingSaid('b', two, [{ kind: 'verify' }, { kind: 'verify' }], 0, 10, cap)).toBe('2nd in the queue: waiting for the 2 tests runs running to finish (2 tests at once).')
+    expect(waitingSaid('b', two, [{ kind: 'verify' }, { kind: 'verify' }], CALM, 10, cap)).toBe('2nd in the queue: waiting for the 2 tests runs running to finish (2 tests at once).')
   })
   test('the queue holds the limits: two typechecks asked at once run one after the other', async () => {
     const dir = scratch()
@@ -82,7 +86,7 @@ describe('per-kind limits, machine-wide', () => {
         return { pid: process.pid, exited: new Promise<number>((done) => exits.push(done)) }
       },
     }
-    const q = new Queue({ dir, capacity: () => cap, load: () => 0, spawner })
+    const q = new Queue({ dir, capacity: () => cap, busy: () => ({ load: 0, idle: null, pressure: null }), spawner })
     const asker = { via: 'cli' as const, said: 'a shell, in /tmp', token: null, conversation: null, session: 'abc123456789', agent: 'Claude Code' }
     const ask = (label: string) => q.enqueue({ argv: ['echo', label], cwd: tmpdir(), env: {}, kind: 'typecheck', label, refs: [], epic: null, project: null, asker })
     const one = ask('one')

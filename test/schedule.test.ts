@@ -2,45 +2,66 @@ import { describe, expect, test } from 'bun:test'
 
 import { decide, defaultCapacity, moved, ordered, priorityOf, waitingSaid, type Capacity, type Waiting } from '../queue/schedule.ts'
 import { capacityOf } from '../queue/settings.ts'
+import type { Busy } from '../queue/busy.ts'
 
 const MIN = 60_000
-const cap: Capacity = { most: 2, loadAbove: 9, waitMs: 10 * MIN }
+const cap: Capacity = { most: 2, idleAbove: 30, waitMs: 10 * MIN }
+/** Fixed samples of the machine: how busy it is is handed in, never read here. */
+const calm: Busy = { load: 1, idle: 80, pressure: 'normal' }
+const busyAt = (idle: number | null, pressure: Busy['pressure'] = 'normal', load = 14): Busy => ({ load, idle, pressure })
 const w = (id: string, kind: string, queuedAt: number): Waiting => ({ id, pri: priorityOf(kind), rank: queuedAt, queuedAt })
 
 describe('capacity', () => {
   test('nothing starts while the most at once are running', () => {
-    expect(decide([w('a', 'push', 0)], 2, 0, 0, cap)).toEqual({ start: null, why: expect.stringContaining('2 running') })
-    expect(decide([w('a', 'push', 0)], 1, 0, 0, cap)).toEqual({ start: 'a', overdue: false })
+    expect(decide([w('a', 'push', 0)], 2, calm, 0, cap)).toEqual({ start: null, why: expect.stringContaining('2 running') })
+    expect(decide([w('a', 'push', 0)], 1, calm, 0, cap)).toEqual({ start: 'a', overdue: false })
   })
-  test('the defaults follow the cores: one per six, the load guard at three quarters a core', () => {
-    expect(defaultCapacity(12)).toEqual({ most: 2, loadAbove: 9, waitMs: 10 * MIN })
-    expect(defaultCapacity(4)).toEqual({ most: 1, loadAbove: 3, waitMs: 10 * MIN })
+  test('the defaults follow the cores: one per six; new runs wait below 30% CPU idle', () => {
+    expect(defaultCapacity(12)).toEqual({ most: 2, idleAbove: 30, waitMs: 10 * MIN })
+    expect(defaultCapacity(4)).toEqual({ most: 1, idleAbove: 30, waitMs: 10 * MIN })
     expect(defaultCapacity(24).most).toBe(4)
   })
-  test('the settings override, 0 is automatic', () => {
+  test('the settings override, 0 is automatic; the old load limit means nothing', () => {
     expect(capacityOf({}, 12)).toMatchObject(defaultCapacity(12))
-    expect(capacityOf({ most: 3, load: 0.5, wait: 2 }, 12)).toMatchObject({ most: 3, loadAbove: 6, waitMs: 2 * MIN })
+    expect(capacityOf({ most: 3, idle_above: 20, wait: 2 }, 12)).toMatchObject({ most: 3, idleAbove: 20, waitMs: 2 * MIN })
+    expect(capacityOf({ idle_above: 0, load_above: 6, load: 0.5 }, 12).idleAbove).toBe(30)
     expect(capacityOf({ most: 0 }, 12).most).toBe(2)
   })
 })
 
-describe('the load guard and its bound', () => {
-  test('a busy machine holds a new run', () => {
-    expect(decide([w('a', 'push', 0)], 0, 12, 5 * MIN, cap)).toEqual({ start: null, why: expect.stringContaining('12.0, above 9.0') })
+describe('the busy guard (CPU idle, memory pressure) and its bound', () => {
+  test('a high load with an idle CPU holds nothing: the load decides nothing (macOS counts disk waits in it)', () => {
+    expect(decide([w('a', 'push', 0)], 0, busyAt(62, 'normal', 21), 0, cap)).toEqual({ start: 'a', overdue: false })
+  })
+  test('a busy CPU holds a new run, said as how busy', () => {
+    expect(decide([w('a', 'push', 0)], 0, busyAt(15), 5 * MIN, cap)).toEqual({ start: null, why: 'Held: CPU 85% busy.' })
+  })
+  test('CPU idle at the limit exactly is not below it; a CPU not read yet holds nothing', () => {
+    expect(decide([w('a', 'push', 0)], 0, busyAt(30), 0, cap).start).toBe('a')
+    expect(decide([w('a', 'push', 0)], 0, busyAt(null), 0, cap).start).toBe('a')
+  })
+  test('critical memory pressure holds every new run, however idle the CPU', () => {
+    expect(decide([w('a', 'push', 0)], 0, busyAt(90, 'critical'), 0, cap)).toEqual({ start: null, why: 'Held: memory pressure critical.' })
+  })
+  test('memory pressure warn slows down: at most half of Runs at once', () => {
+    const four = { ...cap, most: 4 }
+    expect(decide([w('a', 'push', 0)], 1, busyAt(90, 'warn'), 0, four).start).toBe('a')
+    expect(decide([w('a', 'push', 0)], 2, busyAt(90, 'warn'), 0, four)).toEqual({ start: null, why: 'Held: memory pressure high, 2 running (at most 2 while it is).' })
+    /* One at once is still one: warn never holds the first. */
+    expect(decide([w('a', 'push', 0)], 0, busyAt(90, 'warn'), 0, { ...cap, most: 1 }).start).toBe('a')
   })
   test('but never forever: after waitMs the oldest starts if a slot is free', () => {
     const queue = [w('young', 'push', 9 * MIN), w('old', 'verify', 0)]
-    expect(decide(queue, 0, 30, 10 * MIN, cap)).toEqual({ start: 'old', overdue: true })
-    expect(decide(queue, 2, 30, 10 * MIN, cap).start).toBeNull()
-  })
-  test('the load at the guard exactly is not above it', () => {
-    expect(decide([w('a', 'push', 0)], 0, 9, 0, cap).start).toBe('a')
+    expect(decide(queue, 0, busyAt(5), 10 * MIN, cap)).toEqual({ start: 'old', overdue: true })
+    expect(decide(queue, 0, busyAt(90, 'critical'), 10 * MIN, cap)).toEqual({ start: 'old', overdue: true })
+    expect(decide(queue, 2, busyAt(5), 10 * MIN, cap).start).toBeNull()
   })
   test('a waiting run says what it waits for', () => {
     const queue = [w('a', 'push', 0), w('b', 'verify', 1)]
-    expect(waitingSaid('a', queue, 2, 0, 0, cap)).toContain('Next: waiting for one of the 2 running')
-    expect(waitingSaid('b', queue, 0, 12, 4 * MIN, cap)).toContain('2nd in the queue: the machine\'s load is 12.0')
-    expect(waitingSaid('b', queue, 0, 12, 4 * MIN, cap)).toContain('in 7 minutes anyway')
+    expect(waitingSaid('a', queue, 2, calm, 0, cap)).toContain('Next: waiting for one of the 2 running')
+    expect(waitingSaid('b', queue, 0, busyAt(15), 4 * MIN, cap)).toBe('2nd in the queue: held: CPU 85% busy; starts when it eases, or in 7 minutes anyway.')
+    expect(waitingSaid('b', queue, 0, busyAt(80, 'critical'), 4 * MIN, cap)).toBe('2nd in the queue: held: memory pressure critical; starts when it eases, or in 7 minutes anyway.')
+    expect(waitingSaid('b', queue, 0, calm, 4 * MIN, cap)).toBe('2nd in the queue.')
   })
 })
 
@@ -48,7 +69,7 @@ describe('priority and order', () => {
   test('a push goes before a background run asked earlier; first come first served within a priority', () => {
     const queue = [w('v1', 'verify', 1), w('r1', 'review', 2), w('p1', 'push', 3), w('p2', 'push', 4), w('v2', 'other', 5)]
     expect(ordered(queue).map((one) => one.id)).toEqual(['p1', 'p2', 'v1', 'r1', 'v2'])
-    expect(decide(queue, 0, 0, 10, cap).start).toBe('p1')
+    expect(decide(queue, 0, calm, 10, cap).start).toBe('p1')
   })
   test('the person moves a run up, down and to the top, across priorities too', () => {
     const queue = [w('p1', 'push', 1), w('v1', 'verify', 2), w('v2', 'verify', 3), w('v3', 'verify', 4)]

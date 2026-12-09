@@ -21,7 +21,7 @@ import { NEWS, OUTPUT_EVENTS, RUNS_EVENTS, RUNS_TOPIC, forgetSaid, statTimers, s
 let held: Queue | null = null
 const queue = () => {
   if (!held) {
-    held = new Queue({ dir: DIR, capacity: () => ({ most: 4, loadAbove: 1000, waitMs: 600_000 }), load: () => 0, ...toldOf(() => held) })
+    held = new Queue({ dir: DIR, capacity: () => ({ most: 4, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ...toldOf(() => held) })
     /* The doors' own `queue()` is this one, so the stream finds its runs. */
     useQueue(held)
   }
@@ -91,13 +91,13 @@ describe('the queue stream', () => {
 
   test('the queue’s look at the load tells the page only when what a waiting run says has moved', async () => {
     const page = open(RUNS_EVENTS)
-    waitingMoved(() => 'Next: the machine’s load is 9.1, above 8.0')
+    waitingMoved(() => 'Next: held: CPU 91% busy')
     await settle()
     expect(page.heard.length).toBe(2)
-    waitingMoved(() => 'Next: the machine’s load is 9.1, above 8.0')
+    waitingMoved(() => 'Next: held: CPU 91% busy')
     await settle()
     expect(page.heard.length).toBe(2)
-    waitingMoved(() => 'Next: the machine’s load is 7.2, above 8.0')
+    waitingMoved(() => 'Next: held: CPU 85% busy')
     await settle()
     expect(page.heard.length).toBe(3)
     page.close()

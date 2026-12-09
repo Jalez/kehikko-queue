@@ -19,7 +19,7 @@ import { useKehikot, type Host } from '@/wire/use-kehikot'
 
 import { jumpFor, originOf, type GotoParams } from '../queue/origin.ts'
 import { kindSaid } from '../queue/kinds.ts'
-import { loadText } from '../queue/load.ts'
+import { busySaid } from '../queue/busy.ts'
 import type { RunView } from '../queue/queue.ts'
 import type { LeaseView } from '../queue/leases.ts'
 import { askedSaid, whoAsked } from '../queue/who.ts'
@@ -301,7 +301,7 @@ function MachineLine({ overview }: { overview: Overview }) {
   const { machine } = overview
   return (
     <p className="text-muted-foreground text-xs" data-testid="machine">
-      {machine.cores} cores · load {loadText(machine.load)} · at most {machine.most} at once{perKindSaid(machine.perKind)} · nothing new above load {loadText(machine.loadAbove)}, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
+      {machine.cores} cores · {busySaid(machine)} · at most {machine.most} at once{perKindSaid(machine.perKind)} · nothing new above {Math.round(100 - machine.idleAbove)}% CPU busy or at critical memory pressure, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
     </p>
   )
 }

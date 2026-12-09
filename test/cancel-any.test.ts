@@ -30,7 +30,7 @@ const scratch = () => {
   return dir
 }
 const queueIn = (over: Partial<ConstructorParameters<typeof Queue>[0]> = {}) => {
-  const q = new Queue({ dir: scratch(), capacity: () => ({ most: 6, loadAbove: 100, waitMs: 600_000 }), load: () => 0, ...over })
+  const q = new Queue({ dir: scratch(), capacity: () => ({ most: 6, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ...over })
   cleanup.push(() => q.stop())
   return q
 }
@@ -119,11 +119,11 @@ describe('the queue: cancelling a run that is not yours', () => {
 
   test('kept across a restart of the queue', () => {
     const dir = scratch()
-    const first = new Queue({ dir, capacity: () => ({ most: 6, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+    const first = new Queue({ dir, capacity: () => ({ most: 6, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
     const run = first.enqueue(ask(shellOf(OTHER)))
     first.cancel(run.id, { conversation: MINE, place: 'Scratch › queue', reason: 'stuck' })
     first.stop()
-    const second = new Queue({ dir, capacity: () => ({ most: 6, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+    const second = new Queue({ dir, capacity: () => ({ most: 6, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
     cleanup.push(() => second.stop())
     expect(second.get(run.id)?.cancelledBy).toEqual({ session: MINE, place: 'Scratch › queue', reason: 'stuck' })
   })

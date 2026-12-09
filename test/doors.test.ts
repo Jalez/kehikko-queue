@@ -16,7 +16,7 @@ let dir = ''
 let q: Queue
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'queue-doors-'))
-  q = new Queue({ dir, capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+  q = new Queue({ dir, capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
 })
 afterEach(() => {
   q.stop()
@@ -179,21 +179,21 @@ describe('results and the MCP door', () => {
 })
 
 describe('the strain on the machine', () => {
-  test('the queue\'s look at the load samples it, and the page reads the samples with the runs', () => {
-    toldOf(() => q, () => 2.345).ticked()
+  test('the queue\'s look at the machine samples it, and the page reads the samples with the runs', () => {
+    toldOf(() => q, () => ({ load: 2.345, idle: 62, pressure: 'normal' })).ticked()
     const { machine } = overview(q)
-    expect(machine.samples.at(-1)).toMatchObject({ load: 2.35, at: expect.any(Number) })
+    expect(machine.samples.at(-1)).toMatchObject({ load: 2.35, cpu: 38, at: expect.any(Number) })
     expect(machine.samples).toEqual(STRAIN.list())
   })
-  test('a queue told without a load samples nothing', () => {
+  test('a queue told without a reading of the machine samples nothing', () => {
     const before = STRAIN.list().length
     toldOf(() => q).ticked()
     expect(STRAIN.list().length).toBe(before)
   })
   test('keeps the last few minutes only, and no load that is not a number', () => {
     const strain = new Strain(3)
-    for (const [at, load] of [[1, 1], [2, Number.NaN], [3, 2], [4, 3], [5, 4]] as const) strain.add(at, load)
-    expect(strain.list()).toEqual([{ at: 3, load: 2 }, { at: 4, load: 3 }, { at: 5, load: 4 }])
+    for (const [at, load] of [[1, 1], [2, Number.NaN], [3, 2], [4, 3], [5, 4]] as const) strain.add(at, { load, idle: at === 5 ? null : 90, pressure: null })
+    expect(strain.list()).toEqual([{ at: 3, load: 2, cpu: 10 }, { at: 4, load: 3, cpu: 10 }, { at: 5, load: 4, cpu: null }])
   })
 })
 

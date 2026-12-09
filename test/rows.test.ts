@@ -16,7 +16,7 @@ import { aRun } from './inbox.test.ts'
  */
 const FILE = join(import.meta.dir, '..', 'kehikot.rows.json')
 
-const machine = { cores: 12, load: 3.2, most: 2, loadAbove: 9, waitMinutes: 10 }
+const machine = { cores: 12, load: 14.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
 
 const STATES: Array<{ name: string; footer: FooterState }> = [
   { name: 'reading the queue', footer: { runs: [], machine: null, trouble: null } },
@@ -35,7 +35,8 @@ const STATES: Array<{ name: string; footer: FooterState }> = [
       leases: [{ id: 'l1', label: 'app: bun run dev', argv: ['bun', 'run', 'dev'], cwd: '/p', project: null, port: 5281, asker: { via: 'cli', said: 'a shell, in /p', token: null, conversation: null }, sessionPid: null, startedAt: 0, until: 1, pid: 1, state: 'running', endedAt: null, why: null, exit: null }],
     },
   },
-  { name: 'held: the load above the limit', footer: { runs: [], machine: { ...machine, load: 10 }, trouble: null } },
+  { name: 'held: the CPU busier than the limit', footer: { runs: [], machine: { ...machine, idle: 12 }, trouble: null } },
+  { name: 'held: memory pressure critical', footer: { runs: [], machine: { ...machine, pressure: 'critical' as const }, trouble: null } },
   { name: 'the queue did not answer', footer: { runs: [], machine: null, trouble: 'The queue did not answer.' } },
 ]
 

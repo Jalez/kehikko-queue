@@ -3,20 +3,23 @@ import { answered, ask, subscribe } from 'kehikot-module-protocol/client'
 import { nothingHeld, take, viewOf, type Answer, type Held } from '../../queue/feed.ts'
 import type { RunView } from '../../queue/queue.ts'
 import type { LeaseView } from '../../queue/leases.ts'
+import type { Busy } from '../../queue/busy.ts'
 
-/** One look at the machine's 1-minute load: `at` in ms since the epoch. */
+/** One look at the machine: `at` in ms since the epoch, the 1-minute load, and how busy the CPU was in percent (null: not read yet). */
 export interface Sample {
   at: number
   load: number
+  cpu: number | null
 }
 
-export interface Machine {
+/** The machine as the queue sees it: how busy it is (`Busy`: load, CPU idle, memory pressure) and its limits. */
+export interface Machine extends Busy {
   cores: number
-  load: number
   most: number
-  loadAbove: number
+  /** The percent of CPU idle below which new runs wait. */
+  idleAbove: number
   waitMinutes: number
-  /** The load over the last few minutes, oldest first; empty from a server that does not sample. */
+  /** The machine over the last few minutes, oldest first; empty from a server that does not sample. */
   samples?: Sample[]
   /** How many of each limited kind may run at once (0: no limit of its own); absent from an older server. */
   perKind?: Partial<Record<string, number>>

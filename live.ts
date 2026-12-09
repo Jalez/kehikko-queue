@@ -1,3 +1,4 @@
+import { cpuBusy, type Busy } from './queue/busy.ts'
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 
 import { events, publish, watching, type Stream } from 'kehikot-module-protocol/serve'
@@ -10,9 +11,9 @@ import { events, publish, watching, type Stream } from 'kehikot-module-protocol/
  * - **The queue** (`/api/runs/events`, topic `runs`): published at every change of a run's state —
  *   asked for (`queue_run`, the CLI), started, finished, cancelled (`queue_cancel`, the page), moved —
  *   from the queue's own `changed` (`runsChanged`). The queue's existing look at the load (`tick`, its
- *   scheduling) also publishes when what a waiting run says has changed ("the machine's load is 3.1 …,
- *   or in 4 minutes anyway"), which moves with the load and the clock and with no run changing
- *   (`waitingMoved`), and when the load itself has moved by a tenth (`loadMoved`), for the strain
+ *   scheduling) also publishes when what a waiting run says has changed ("held: CPU 85% busy …,
+ *   or in 4 minutes anyway"), which moves with the machine and the clock and with no run changing
+ *   (`waitingMoved`), and when the CPU, the memory pressure or the load has moved (`busyMoved`), for the strain
  *   chart. Nothing is published while no page follows the queue.
  * - **A run's output** (`/api/output/events?id=…`, topic `output:<id>`): the run writes its log
  *   itself (its own process, straight into the file, so that it outlives a restart of this module).
@@ -69,16 +70,18 @@ export function waitingMoved(said: () => string): void {
   runsChanged()
 }
 
-let loadWas: string | null = null
+let busyWas: string | null = null
 /**
- * After the queue's look at the load: publish when the load, to one decimal, has moved, so the page's
- * strain chart follows it. `load` is asked only while a page follows the queue.
+ * After the queue's look at the machine: publish when the CPU (to 5%), the memory pressure
+ * or the load (to one decimal) has moved, so the page's strain chart follows it. `busy` is asked only
+ * while a page follows the queue.
  */
-export function loadMoved(load: () => number): void {
+export function busyMoved(busy: () => Busy): void {
   if (watching(RUNS_TOPIC) === 0) return
-  const now = load().toFixed(1)
-  if (now === loadWas) return
-  loadWas = now
+  const { load, idle, pressure } = busy()
+  const now = `${idle === null ? '-' : Math.round(cpuBusy(idle) / 5) * 5}|${pressure ?? '-'}|${load.toFixed(1)}`
+  if (now === busyWas) return
+  busyWas = now
   runsChanged()
 }
 

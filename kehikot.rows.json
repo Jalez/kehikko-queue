@@ -31,13 +31,13 @@
       {
         "kind": "meter",
         "id": "load",
-        "label": "Load",
-        "value": 0.35555555555555557,
+        "label": "CPU",
+        "value": 0.5428571428571428,
         "level": "normal",
-        "text": "3.2 / 9",
+        "text": "38% / 70%",
         "align": "center",
         "optional": false,
-        "tooltip": "Load 3.2. Pause new runs when the load is above 9 (of 12 cores)."
+        "tooltip": "CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy."
       }
     ]
   },
@@ -67,13 +67,13 @@
       {
         "kind": "meter",
         "id": "load",
-        "label": "Load",
-        "value": 0.35555555555555557,
+        "label": "CPU",
+        "value": 0.5428571428571428,
         "level": "normal",
-        "text": "3.2 / 9",
+        "text": "38% / 70%",
         "align": "center",
         "optional": false,
-        "tooltip": "Load 3.2. Pause new runs when the load is above 9 (of 12 cores)."
+        "tooltip": "CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy."
       },
       {
         "kind": "text",
@@ -87,7 +87,7 @@
     ]
   },
   {
-    "name": "held: the load above the limit",
+    "name": "held: the CPU busier than the limit",
     "state": true,
     "header": [],
     "footer": [
@@ -103,13 +103,40 @@
       {
         "kind": "meter",
         "id": "load",
-        "label": "Load",
+        "label": "CPU",
         "value": 1,
         "level": "critical",
-        "text": "10 / 9 held",
+        "text": "88% / 70% held",
         "align": "center",
         "optional": false,
-        "tooltip": "Load 10. Pause new runs when the load is above 9 (of 12 cores), so new runs are being held."
+        "tooltip": "CPU 88% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy; new runs are held: CPU 88% busy."
+      }
+    ]
+  },
+  {
+    "name": "held: memory pressure critical",
+    "state": true,
+    "header": [],
+    "footer": [
+      {
+        "kind": "text",
+        "id": "queue",
+        "text": "none waiting · 0 running",
+        "level": "normal",
+        "align": "start",
+        "optional": false,
+        "tooltip": "none waiting, 0 of 2 running."
+      },
+      {
+        "kind": "meter",
+        "id": "load",
+        "label": "CPU",
+        "value": 0.5428571428571428,
+        "level": "critical",
+        "text": "38% / 70% held",
+        "align": "center",
+        "optional": false,
+        "tooltip": "CPU 38% busy · load 14.2 · memory pressure critical. Pause new runs when the CPU is more than 70% busy; new runs are held: memory pressure critical."
       }
     ]
   },

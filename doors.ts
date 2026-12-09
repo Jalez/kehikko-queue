@@ -20,14 +20,15 @@ import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './queu
 import { runEnv } from './queue/env.ts'
 import { originFromCwd, originFromPlace } from './queue/origin-find.ts'
 import { Feed } from './queue/feed.ts'
-import { loadMoved, makeStream, runsChanged, waitingMoved } from './live.ts'
+import { busyMoved, makeStream, runsChanged, waitingMoved } from './live.ts'
 import { Strain } from './queue/strain.ts'
 import { logFile } from './queue/runner.ts'
 import { cliToken, logsDir, queueDir } from './queue/machine.ts'
 import { askedSaid, placeSaid } from './queue/who.ts'
 import { ended, Queue, RUN_KINDS, type Asker, type Run, type RunView } from './queue/queue.ts'
 import { minutes, type Move } from './queue/schedule.ts'
-import { SETTINGS, capacityOf, cores, leasesOf, loadNow, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
+import { SETTINGS, busyNow, capacityOf, cores, leasesOf, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
+import { busySaid, idleLimitSaid, type Busy } from './queue/busy.ts'
 import { leaseSaid, Leases, rangeOf, TTL_DEFAULT_MS } from './queue/leases.ts'
 import { KIND_WORDS, LIMITED } from './queue/kinds.ts'
 import { guardSettingsOf, guardsFor } from './queue/guards.ts'
@@ -44,8 +45,8 @@ import { Reports, type Told } from './queue/reports.ts'
 
 export const TICKET = mintTicket()
 export const BUILD = establishBuild({ version: VERSION, dir: import.meta.dirname })
-/* A load limit kept per core before 0.20.3 becomes the load itself, before anything reads it (`migrateValues`). */
-migrateValues(queueDir(), cores())
+/* The load limit kept before 0.20.19 decides nothing now (`busy.ts`): dropped before anything reads the settings (`migrateValues`). */
+migrateValues(queueDir())
 /* The guards (protocol 2.61.0) follow the person's settings; read here, and again when one changes. */
 const guardsNow = () => guardsFor(CLI, guardSettingsOf(valuesOf(queueDir())))
 /* The services it provides (protocol 2.81.0): `work.queue`, with this install's CLI in its run lines. */
@@ -63,24 +64,24 @@ export const ASK: { options: HostHasProjectOptions } = { options: {} }
 /** Where the queue keeps its state. Read once: a process has one queue. */
 export const DIR = queueDir()
 
-/** The load over the last few minutes, sampled at the queue's own look at it: what the page's strain chart draws. */
+/** CPU and load over the last few minutes, sampled at the queue's own look at the machine: what the page's strain chart draws. */
 export const STRAIN = new Strain()
 
 /**
- * How a queue tells the page (`live.ts`): every change of a run, and, after each look at the load,
- * what the waiting runs say when it has moved. With `load`, that look also samples the load for the
+ * How a queue tells the page (`live.ts`): every change of a run, and, after each look at the machine,
+ * what the waiting runs say when it has moved. With `busy`, that look also samples the machine for the
  * strain chart and tells the page when it moved. The page is told, never left to ask.
  */
-export const toldOf = (get: () => Queue | null, load?: () => number) => ({
+export const toldOf = (get: () => Queue | null, busy?: () => Busy) => ({
   changed: runsChanged,
   ticked: () => {
     /* Only what the WAITING runs say: a run that is not waiting has none, and counting it would
        tell the page "something moved" on every tick that merely has runs in the list. */
     waitingMoved(() => get()?.list().filter((run) => run.state === 'queued').map((run) => run.waiting ?? '').join('\n') ?? '')
-    if (!load) return
-    const now = load()
+    if (!busy) return
+    const now = busy()
     STRAIN.add(Date.now(), now)
-    loadMoved(() => now)
+    busyMoved(() => now)
   },
 })
 
@@ -92,11 +93,11 @@ export function queue(): Queue {
   held ??= new Queue({
     dir: DIR,
     capacity: () => capacityOf(valuesOf(DIR), cores()),
-    load: loadNow,
+    busy: busyNow,
     publish: (project, runs) => {
       publish(project, runs)
     },
-    ...toldOf(() => held, loadNow),
+    ...toldOf(() => held, busyNow),
     tickMs: 5000,
     ended: (run, watched) => reports.ended(run, watched),
     read: (id) => reports.read(id),
@@ -218,7 +219,7 @@ export function runSaid(run: RunView): string {
   lines.push(`  in ${run.cwd}: ${run.argv.join(' ').slice(0, 200)}`)
   if (run.state === 'queued') lines.push(`  ${run.waiting ?? 'Waiting.'} Asked ${at(run.queuedAt)}.`)
   if (run.state === 'running' && run.idleSince !== null) lines.push(`  ${idleSaid(run.idleSince, Date.now())}`)
-  if (run.state === 'running') lines.push(`  Running since ${at(run.startedAt)} (waited ${took(run.queuedAt, run.startedAt)}${run.overdue ? ', started past the load guard after its longest wait' : ''}).`)
+  if (run.state === 'running') lines.push(`  Running since ${at(run.startedAt)} (waited ${took(run.queuedAt, run.startedAt)}${run.overdue ? ', started past the CPU and memory guard after its longest wait' : ''}).`)
   if (ended(run.state)) lines.push(`  Ended ${at(run.finishedAt)}: waited ${took(run.queuedAt, run.startedAt ?? run.finishedAt)}, ran ${took(run.startedAt, run.finishedAt) || '0 s'}.${run.why ? ` ${run.why}` : ''}`)
   return lines.join('\n')
 }
@@ -451,7 +452,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const running = all.filter((run) => run.state === 'running')
     const finished = all.filter((run) => ended(run.state)).slice(0, 15)
     const cap = capacityOf(valuesOf(DIR), cores())
-    const head = `This computer: ${cores()} cores, 1-minute load ${loadNow().toFixed(1)}. At most ${cap.most} at once (${limitsSaid(cap.perKind)}); nothing new starts above load ${cap.loadAbove.toFixed(1)} until a run has waited ${minutes(cap.waitMs)}.`
+    const head = `This computer: ${cores()} cores, ${busySaid(busyNow())}. At most ${cap.most} at once (${limitsSaid(cap.perKind)}); ${idleLimitSaid(cap.idleAbove).toLowerCase()} or memory pressure is critical (half as many at once while it is high), until a run has waited ${minutes(cap.waitMs)}.`
     const part = (title: string, runs: RunView[]) => `${title} (${runs.length}):${runs.length ? `\n${runs.map(runSaid).join('\n')}` : ' none.'}`
     const leased = leases().list().filter((one) => one.state === 'running')
     const servers = `Dev servers (${leased.length} of ${leasesOf(valuesOf(DIR))}):${leased.length ? `\n${leased.map((one) => leaseSaid(one)).join('\n')}` : ' none.'}`
@@ -657,7 +658,7 @@ export function overview(q: Queue, leased: Leases = leases()) {
     ok: true,
     runs: q.list(),
     leases: leased.list(),
-    machine: { cores: cores(), load: loadNow(), most: capacity.most, loadAbove: capacity.loadAbove, waitMinutes: capacity.waitMs / 60_000, samples: STRAIN.list(), perKind: capacity.perKind, leasesMost: leasesOf(valuesOf(DIR)) },
+    machine: { cores: cores(), ...busyNow(), most: capacity.most, idleAbove: capacity.idleAbove, waitMinutes: capacity.waitMs / 60_000, samples: STRAIN.list(), perKind: capacity.perKind, leasesMost: leasesOf(valuesOf(DIR)) },
   }
 }
 
