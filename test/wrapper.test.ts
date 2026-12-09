@@ -33,7 +33,7 @@ const settle = (ms: number) => new Promise((done) => setTimeout(done, ms))
 function serve(most = 1) {
   const queueDir = scratch()
   const token = cliToken(queueDir)
-  const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most, loadAbove: 100, waitMs: 600_000 }), load: () => 0, tickMs: 50 })
+  const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), tickMs: 50 })
   const leases = new Leases({ dir: join(queueDir, 'state'), most: () => 2 })
   const timer = setInterval(() => leases.tick(), 50)
   const door = cliDoor({ queue: () => q, leases: () => leases, token: () => token, everyMs: 30 })

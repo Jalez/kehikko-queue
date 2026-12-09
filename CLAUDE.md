@@ -10,12 +10,13 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 | | |
 |---|---|
 | `manifest.ts` | Who the module is. `DECLARED`; the version is package.json's. |
-| `queue/schedule.ts` | When a run starts: capacity, load guard, starvation bound, priority, the person's moves. Pure. |
+| `queue/schedule.ts` | When a run starts: capacity, the busy guard (`heldBy`), starvation bound, priority, the person's moves. Pure. |
+| `queue/busy.ts`, `queue/sample.ts` | How busy the machine is: CPU idle from `os.cpus()` deltas and macOS memory pressure (`sysctl kern.memorystatus_vm_pressure_level`, read in the background), and what holds a new run (`heldBy`, pure). The load average is said, never decided by: on macOS it counts disk waits. |
 | `queue/queue.ts` | The queue: runs, their states, what is kept on disk, picking up running runs after a restart. |
 | `queue/runner.ts` | Spawning in its own process group, the exit-file wrapper, logs (capped), cancel. |
 | `queue/cli-door.ts` | The CLI's door and the fence in front of `/mcp` (a `before`: it needs the headers). |
 | `queue/env.ts`, `queue/asks.ts` | What of a caller's environment a run gets; what a caller may ask. |
-| `queue/settings.ts`, `queue/load.ts`, `queue/machine.ts` | Capacity settings (Settings › Modules), answered from memory (`valuesOf`); the load limit in ONE unit everywhere — the load itself, as the Load chart draws it (`load_above`, `loadText`, `loadLimitSaid`; a per-core `load` is migrated once); the CLI token. Pressing a chart opens its setting (`settings.open`, protocol 2.90.0). The machine folder is spelled in `bin/kehikot-queue.ts` (`machineDir`, `queueDir`), which imports only node's own modules; `queue/machine.ts` re-exports it. |
+| `queue/settings.ts`, `queue/load.ts`, `queue/machine.ts` | Capacity settings (Settings › Modules), answered from memory (`valuesOf`); the CPU limit in ONE unit everywhere — percent idle (`idle_above`, `idleLimitSaid`), drawn as percent busy on the CPU chart; the old `load`/`load_above` are dropped once (`migrateValues`); the CLI token. Pressing a chart opens its setting (`settings.open`, protocol 2.90.0). The machine folder is spelled in `bin/kehikot-queue.ts` (`machineDir`, `queueDir`), which imports only node's own modules; `queue/machine.ts` re-exports it. |
 | `doors.ts` | `/healthz`, `/mcp` (queue_run/status/wait/cancel), the page's `/api/*`, the settings door. |
 | `queue/origin.ts`, `queue/origin-find.ts` | Where a run came from (kept on the run, no environment) and what the jump-into button does with it (`view.goto`, with `project` and `show` since protocol 2.28.0; `declares.navigates`). |
 | `store.ts` | The only write into a project: run results, `.kehikot/queue/runs.json`. |
@@ -30,7 +31,7 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 | `queue/leases.ts` | Dev-server leases: a free port, the server in its own group, stopped by pid on release, TTL, holder or session gone. |
 | `queue/kinds.ts`, `queue/who.ts` | The kinds, their other words and their per-kind limits (`LIMITED`, `LIMIT_DEFAULTS`); who asked, in a few words. Pure. |
 | `queue/preflight.ts` | Is the folder ready, when a run is asked for: the asker's `preflight`, the mise trust and `node_modules` checks, and the signature of a fast failure. |
-| `queue/strain.ts`, `queue/expect.ts` | The load sampled at the queue's own look at it, for the strain chart (memory only); what the asker said a run should come to. |
+| `queue/strain.ts`, `queue/expect.ts` | The CPU and load sampled at the queue's own look at the machine, for the strain chart (memory only); what the asker said a run should come to. |
 | `serve.ts`, `build.ts` | The built page on Bun (ready-built); Vite in a checkout. Both take `isOurs` from `doors.ts`: add a path there, never in one of them (`test/serves.test.ts`). |
 
 ## The rules

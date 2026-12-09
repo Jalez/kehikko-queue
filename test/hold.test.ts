@@ -8,6 +8,10 @@ import { decide, waitingSaid } from '../queue/schedule.ts'
 import { holdDoor, HOLD_PATH } from '../queue/hold-door.ts'
 import { Queue, type Ask } from '../queue/queue.ts'
 import { workQueueFor } from '../queue/service.ts'
+import type { Busy } from '../queue/busy.ts'
+
+const CALM: Busy = { load: 0, idle: null, pressure: null }
+const SWAMPED: Busy = { load: 99, idle: 0, pressure: 'critical' }
 
 /*
  * An app restart held behind the runs ahead of it (protocol 2.110.0): the host asks for it at `hold`,
@@ -25,13 +29,13 @@ const scratch = () => {
   made.push(dir)
   return dir
 }
-const capacity = { most: 2, loadAbove: 100, waitMs: 10 * 60_000 }
+const capacity = { most: 2, idleAbove: 30, waitMs: 10 * 60_000 }
 
 function queue(over: { dir?: string; release?: (token: string, go: boolean) => Promise<string | null>; restoreEnv?: Queue['options']['restoreEnv'] } = {}) {
   const q = new Queue({
     dir: over.dir ?? scratch(),
     capacity: () => capacity,
-    load: () => 0,
+    busy: () => ({ load: 0, idle: null, pressure: null }),
     ...(over.release ? { release: over.release } : {}),
     ...(over.restoreEnv ? { restoreEnv: over.restoreEnv } : {}),
   })
@@ -56,16 +60,16 @@ const TOKEN = 'abcdefghij0123456789'
 describe('the schedule: an app restart is a barrier', () => {
   const at = (id: string, kind: string, rank: number) => ({ id, kind, pri: 1, rank, queuedAt: rank })
   test('runs ahead of it start; nothing behind it does', () => {
-    expect(decide([at('a', 'verify', 1), at('r', 'restart', 2), at('b', 'verify', 3)], [], 0, 0, capacity)).toEqual({ start: 'a', overdue: false })
-    expect(decide([at('r', 'restart', 2), at('b', 'verify', 3)], [{ kind: 'verify' }], 0, 0, capacity)).toMatchObject({ start: null })
+    expect(decide([at('a', 'verify', 1), at('r', 'restart', 2), at('b', 'verify', 3)], [], CALM, 0, capacity)).toEqual({ start: 'a', overdue: false })
+    expect(decide([at('r', 'restart', 2), at('b', 'verify', 3)], [{ kind: 'verify' }], CALM, 0, capacity)).toMatchObject({ start: null })
   })
   test('it goes once nothing runs and nothing is ahead, whatever the load', () => {
-    expect(decide([at('r', 'restart', 2), at('b', 'verify', 3)], [], 99, 0, capacity)).toEqual({ start: 'r', overdue: false })
+    expect(decide([at('r', 'restart', 2), at('b', 'verify', 3)], [], SWAMPED, 0, capacity)).toEqual({ start: 'r', overdue: false })
   })
   test('what each waiting run is told', () => {
     const waiting = [at('r', 'restart', 2), at('b', 'verify', 3)]
-    expect(waitingSaid('r', waiting, [{ kind: 'verify', id: 'r1', label: 'bun test' }], 0, 0, capacity)).toBe('Next: restarts Kehikot when "bun test" (r1) finishes.')
-    expect(waitingSaid('b', waiting, [{ kind: 'verify' }], 0, 0, capacity)).toContain('waits behind the app restart')
+    expect(waitingSaid('r', waiting, [{ kind: 'verify', id: 'r1', label: 'bun test' }], CALM, 0, capacity)).toBe('Next: restarts Kehikot when "bun test" (r1) finishes.')
+    expect(waitingSaid('b', waiting, [{ kind: 'verify' }], CALM, 0, capacity)).toContain('waits behind the app restart')
   })
 })
 

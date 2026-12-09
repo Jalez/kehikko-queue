@@ -129,7 +129,7 @@ describe('the CLI, as a guard runs it', () => {
   function serve() {
     const queueDir = scratch()
     const token = cliToken(queueDir)
-    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 0, loadAbove: 100, waitMs: 600_000 }), load: () => 0, tickMs: 50 })
+    const q = new Queue({ dir: join(queueDir, 'state'), capacity: () => ({ most: 0, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), tickMs: 50 })
     const door = cliDoor({ queue: () => q, token: () => token, everyMs: 30 })
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
       if (new URL(request.url).pathname === '/healthz') return Response.json({ ok: true, id: 'kehikot.queue' })

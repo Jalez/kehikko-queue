@@ -27,11 +27,11 @@ afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function queue(over: { most?: number; load?: number; loadAbove?: number; clock?: () => number; dir?: string; publish?: (project: string, runs: ReturnType<Queue['resultsFor']>) => void } = {}) {
+function queue(over: { most?: number; idle?: number; clock?: () => number; dir?: string; publish?: (project: string, runs: ReturnType<Queue['resultsFor']>) => void } = {}) {
   const q = new Queue({
     dir: over.dir ?? scratch(),
-    capacity: () => ({ most: over.most ?? 2, loadAbove: over.loadAbove ?? 100, waitMs: 10 * 60_000 }),
-    load: () => over.load ?? 0,
+    capacity: () => ({ most: over.most ?? 2, idleAbove: 30, waitMs: 10 * 60_000 }),
+    busy: () => ({ load: 0, idle: over.idle ?? null, pressure: null }),
     ...(over.clock ? { clock: over.clock } : {}),
     ...(over.publish ? { publish: over.publish } : {}),
   })
@@ -124,7 +124,7 @@ describe('capacity, with real runs', () => {
 
   test('a busy machine holds runs until their longest wait, then one starts', async () => {
     let now = 1_000_000
-    const q = queue({ load: 50, loadAbove: 9, clock: () => now })
+    const q = queue({ idle: 5, clock: () => now })
     const run = q.enqueue(ask(['sh', '-c', 'exit 0']))
     expect(q.get(run.id)?.state).toBe('queued')
     now += 10 * 60_000

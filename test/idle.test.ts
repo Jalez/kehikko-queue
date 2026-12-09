@@ -90,8 +90,8 @@ describe('the queue: a run idle in its slot frees it (issue #60)', () => {
     const told: { id: string; why: string | null }[] = []
     q = new Queue({
       dir,
-      capacity: () => ({ most: 1, loadAbove: 100, waitMs: 600_000 }),
-      load: () => 0,
+      capacity: () => ({ most: 1, idleAbove: 30, waitMs: 600_000 }),
+      busy: () => ({ load: 0, idle: null, pressure: null }),
       clock: () => now,
       idleMs: 3 * MIN,
       sampler: async (roots) => new Map(roots.map((root) => [root, cpu([[root, used]])])),
@@ -138,8 +138,8 @@ describe('the queue: a run idle in its slot frees it (issue #60)', () => {
     let now = 1_000_000
     q = new Queue({
       dir,
-      capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }),
-      load: () => 0,
+      capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }),
+      busy: () => ({ load: 0, idle: null, pressure: null }),
       clock: () => now,
       idleMs: 3 * MIN,
       /* No CPU at all, for either: only the output tells them apart. */

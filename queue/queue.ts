@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { LIMITS, type RunResult } from 'kehikot-module-protocol'
 
 import { alive, running, capLog, exitFile, exitOf, LOG_MOST, logFile, readLog, shellSpawner, stopGroup, tailOf, type Spawner } from './runner.ts'
+import type { Busy } from './busy.ts'
 import { decide, moved, ordered, priorityOf, waitingSaid, type Capacity, type Move, type Running } from './schedule.ts'
 import { ensureDirs, exitDir, logsDir } from './machine.ts'
 import type { Origin } from './origin.ts'
@@ -132,7 +133,7 @@ export interface Run {
   pid: number | null
   /** The pid leads its own process group, so the run lives while the group does (a run kept before this has none: its pid alone is looked at). */
   group?: boolean
-  /** Whether it started past the load guard, having waited its longest. */
+  /** Whether it started past the busy guard (CPU, memory), having waited its longest. */
   overdue: boolean
   /** 'fail': the asker meant it to fail. Its result is said with "as expected" or "expected to fail". */
   expect?: Expect | null
@@ -156,20 +157,21 @@ export type RunView = Omit<Run, 'key' | 'hold'> & {
 export interface QueueOptions {
   dir: string
   capacity(): Capacity
-  load(): number
+  /** How busy the machine is now (`busy.ts`): what holds new runs. */
+  busy(): Busy
   clock?: () => number
   spawner?: Spawner
   /** Told each project whose runs changed, with its runs as the protocol's run results. */
   publish?(project: string, runs: RunResult[]): void
   /** Told whenever anything changed. */
   changed?(): void
-  /** Told after every look at the load and the runs (`tick`), changed or not: for what moves with the load. */
+  /** Told after every look at the machine and the runs (`tick`), changed or not: for what moves with how busy it is. */
   ticked?(): void
   /** How the processes of the running runs are looked at, for idle slots. Default: `ps`. Tests pass their own, or none (`null`). */
   sampler?: Sampler | null
   /** How long a run may use almost no CPU and write no output before it is stopped, in ms. */
   idleMs?: number
-  /** How often the queue looks at the load and its runs, in ms. 0: only when asked (tests). */
+  /** How often the queue looks at the machine and its runs, in ms. 0: only when asked (tests). */
   tickMs?: number
   /**
    * Tell the host a restart it asked to have held may go (`go: true`), or was cancelled (protocol 2.110.0,
@@ -487,7 +489,7 @@ export class Queue {
       ...rest,
       position: at < 0 ? null : at + 1,
       idleSince: run.state === 'running' ? idleSince(this.#watches.get(run.id) ?? null, this.#clock(), Math.min(QUIET_SHOWN_MS, this.options.idleMs ?? IDLE_MS)) : null,
-      waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#runningSeen(), this.options.load(), this.#clock(), this.options.capacity()) : null,
+      waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#runningSeen(), this.options.busy(), this.#clock(), this.options.capacity()) : null,
     }
   }
 
@@ -558,7 +560,7 @@ export class Queue {
 
   /* ---- running ---- */
 
-  /** Look at the load and the runs: start what may start, and notice what ended unwatched. */
+  /** Look at the machine and the runs: start what may start, and notice what ended unwatched. */
   tick(): void {
     const dir = this.options.dir
     /* A waiting run whose asker has gone (its CLI was killed, its shell closed): nobody will read it. */
@@ -583,8 +585,9 @@ export class Queue {
       }
     }
     this.#lookAtIdle()
+    const busy = this.options.busy()
     for (;;) {
-      const decision = decide(this.#waiting(), this.#runningSeen(), this.options.load(), this.#clock(), this.options.capacity())
+      const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
       if (decision.start === null) break
       this.#start(this.#runs.get(decision.start)!, decision.overdue)
     }

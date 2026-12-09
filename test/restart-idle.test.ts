@@ -8,6 +8,9 @@ import type { Cpu } from '../queue/idle.ts'
 import { Queue, type Ask } from '../queue/queue.ts'
 import { alive } from '../queue/runner.ts'
 import { decide, restartWaitsOn, waitingSaid } from '../queue/schedule.ts'
+import type { Busy } from '../queue/busy.ts'
+
+const CALM: Busy = { load: 0, idle: null, pressure: null }
 
 /*
  * Issue #60: an app restart waiting behind a run that is idle in its slot. Its line, and the line of
@@ -15,7 +18,7 @@ import { decide, restartWaitsOn, waitingSaid } from '../queue/schedule.ts'
  * threshold frees its slot (whatever waits), the restart never waits on a sleeping run: it goes.
  */
 const MIN = 60_000
-const capacity = { most: 2, loadAbove: 100, waitMs: 10 * MIN }
+const capacity = { most: 2, idleAbove: 30, waitMs: 10 * MIN }
 const at = (id: string, kind: string, rank: number) => ({ id, kind, pri: 1, rank, queuedAt: rank })
 
 describe('the schedule: what an app restart waits on', () => {
@@ -24,24 +27,24 @@ describe('the schedule: what an app restart waits on', () => {
   const waiting = [at('r', 'restart', 2), at('b', 'verify', 3)]
 
   test('it names the run it waits on, how long it has been quiet, and when the queue stops it if it stays so', () => {
-    expect(decide(waiting, [quiet], 0, 2 * MIN, capacity)).toEqual({ start: null, why: 'The app restart waits for "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) to finish.' })
-    expect(waitingSaid('r', waiting, [quiet], 0, 2 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) finishes.')
+    expect(decide(waiting, [quiet], CALM, 2 * MIN, capacity)).toEqual({ start: null, why: 'The app restart waits for "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) to finish.' })
+    expect(waitingSaid('r', waiting, [quiet], CALM, 2 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) finishes.')
   })
 
   test('nothing in line waits behind a waiting restart without being told the run everything is behind', () => {
     for (const running of [[quiet], [busy], [quiet, busy]]) {
-      const said = waitingSaid('b', waiting, running, 0, 2 * MIN, capacity)
+      const said = waitingSaid('b', waiting, running, CALM, 2 * MIN, capacity)
       expect(said).toContain('waits behind the app restart')
       for (const one of running) expect(said).toContain(`"${one.label}" (${one.id})`)
     }
     /* A restart behind runs still waiting: those are said too. */
     const later = [at('a', 'verify', 1), at('r', 'restart', 2), at('b', 'verify', 3)]
-    expect(waitingSaid('b', later, [busy], 0, 0, capacity)).toContain('"bun test" (r2) and the run waiting ahead of it')
+    expect(waitingSaid('b', later, [busy], CALM, 0, capacity)).toContain('"bun test" (r2) and the run waiting ahead of it')
   })
 
   test('a working run holds it, named', () => {
-    expect(decide(waiting, [busy], 0, 6 * MIN, capacity)).toMatchObject({ start: null, why: 'The app restart waits for "bun test" (r2) to finish.' })
-    expect(waitingSaid('r', waiting, [busy], 0, 6 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun test" (r2) finishes.')
+    expect(decide(waiting, [busy], CALM, 6 * MIN, capacity)).toMatchObject({ start: null, why: 'The app restart waits for "bun test" (r2) to finish.' })
+    expect(waitingSaid('r', waiting, [busy], CALM, 6 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun test" (r2) finishes.')
   })
 
   test('many running are counted past the first few, and the waiting ahead of it are said', () => {
@@ -50,7 +53,7 @@ describe('the schedule: what an app restart waits on', () => {
   })
 
   test('once the restart has gone nothing starts for it to cut off', () => {
-    expect(decide([at('b', 'verify', 3)], [{ kind: 'restart' }], 0, 0, capacity)).toEqual({ start: null, why: 'Kehikot is restarting.' })
+    expect(decide([at('b', 'verify', 3)], [{ kind: 'restart' }], CALM, 0, capacity)).toEqual({ start: null, why: 'Kehikot is restarting.' })
   })
 })
 
@@ -73,7 +76,7 @@ describe('the queue: an app restart behind a run idle in its slot', () => {
     const q: Queue = new Queue({
       dir,
       capacity: () => capacity,
-      load: () => 0,
+      busy: () => ({ load: 0, idle: null, pressure: null }),
       clock: () => now,
       idleMs: 3 * MIN,
       sampler: async (roots) => new Map(roots.map((root): [number, Cpu] => [root, new Map([[root, used[labels.get(root) ?? '']?.() ?? 0]])])),

@@ -14,7 +14,7 @@ import {
   columnHeight,
   indexAt,
   levelOf,
-  loadTip,
+  cpuTip,
   niceTop,
   queueNow,
   queueSaid,
@@ -44,7 +44,7 @@ import { streams } from './streams.ts'
 
 afterEach(cleanup)
 
-const machine: Machine = { cores: 12, load: 3.2, most: 2, loadAbove: 9, waitMinutes: 10, samples: [{ at: 0, load: 1.5 }, { at: 60_000, load: 3.2 }, { at: 120_000, load: 2.4 }] }
+const machine: Machine = { cores: 12, load: 14.2, idle: 62, pressure: 'normal', most: 2, idleAbove: 30, waitMinutes: 10, samples: [{ at: 0, load: 1.5, cpu: 20 }, { at: 60_000, load: 3.2, cpu: 38 }, { at: 120_000, load: 2.4, cpu: 30 }] }
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))))
 
 const host = (over: Partial<Host> = {}): Host => ({
@@ -118,8 +118,9 @@ describe('what a glance says', () => {
     expect(queueOver(runs, 4000, 3000, 3).map((one) => [one.at, one.waiting, one.running])).toEqual([[1000, 1, 0], [2000, 1, 0], [3000, 1, 0], [4000, 1, 0]])
   })
   test('the strain, with the samples\' range, and when it holds new runs', () => {
-    expect(strainSaid(machine, machine.samples!)).toBe('Load 3.2. Pause new runs when the load is above 9 (of 12 cores). Over the last 2 min it went from 1.5 to 3.2.')
-    expect(strainSaid({ ...machine, load: 9.5 }, [])).toBe('Load 9.5. Pause new runs when the load is above 9 (of 12 cores), so new runs are being held.')
+    expect(strainSaid(machine, machine.samples!)).toBe('CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy. Over the last 2 min the CPU went from 20% to 38% busy.')
+    expect(strainSaid({ ...machine, idle: 15 }, [])).toBe('CPU 85% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy; new runs are held: CPU 85% busy.')
+    expect(strainSaid({ ...machine, pressure: 'critical' }, [])).toContain('new runs are held: memory pressure critical.')
   })
   test('the latest results, oldest first, with their counts and the latest one', () => {
     const results = recentResults(RUNS)
@@ -143,11 +144,11 @@ describe('the page at each size', () => {
       expect(within(screen.getByTestId('tile-queue')).getByText('1/2 running')).toBeTruthy()
       expect(within(screen.getByTestId('tile-queue')).getByRole('heading').textContent).toBe('Waiting')
       expect(screen.queryByTestId('tile-results')).toBeNull()
-      expect(screen.getByTestId('tile-load-value').textContent).toBe('3.2 / 9')
+      expect(screen.getByTestId('tile-load-value').textContent).toBe('38% / 70%')
       const pictures = screen.getAllByRole('img')
       expect(pictures.map((one) => one.getAttribute('aria-label'))).toEqual([
         '1 waiting, 1 of 2 running. Change runs at once…',
-        'Load 3.2. Pause new runs when the load is above 9 (of 12 cores). Over the last 2 min it went from 1.5 to 3.2. Change the load limit…',
+        'CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy. Over the last 2 min the CPU went from 20% to 38% busy. Change the CPU limit…',
       ])
       expect(document.querySelectorAll('[data-run]')).toHaveLength(0)
       expect(screen.queryByTestId('machine')).toBeNull()
@@ -186,8 +187,8 @@ describe('the page at each size', () => {
     expect(screen.getByTestId('machine')).toBeTruthy()
   })
 
-  test('a load above the limit says it holds new runs, in words', async () => {
-    const { api } = fakeApi(RUNS, { ...machine, load: 9.5 })
+  test('a CPU busier than the limit says it holds new runs, in words', async () => {
+    const { api } = fakeApi(RUNS, { ...machine, idle: 15 })
     render(<Screen host={host()} api={api} now={() => 5000} box={{ width: 200, height: 200 }} />)
     await settle()
     expect(within(screen.getByTestId('tile-load')).getByText('holding new runs')).toBeTruthy()
@@ -258,16 +259,16 @@ describe('what each tooltip says', () => {
     expect(queueTip({ at: 60_000, waiting: 3, running: 2 }, 2).detail).toBe('2 / 2 running: full')
     expect(queueTip({ at: 60_000, waiting: 0, running: 1 }, 2).value).toBe('None waiting')
   })
-  test('the load against the limit above which new runs wait', () => {
-    expect(loadTip({ at: 60_000, load: 3.2 }, machine)).toEqual({ value: 'Load 3.2', detail: 'Paused above 9', note: clock(60_000) })
-    expect(loadTip({ at: 60_000, load: 9.5 }, machine).detail).toBe('Holding new runs')
+  test('how busy the CPU was against the limit above which new runs wait, the load said beside it', () => {
+    expect(cpuTip({ at: 60_000, load: 3.2, cpu: 38 }, machine)).toEqual({ value: 'CPU 38% busy', detail: 'Paused above 70%', note: `${clock(60_000)} · load 3.2` })
+    expect(cpuTip({ at: 60_000, load: 3.2, cpu: 85 }, machine).detail).toBe('Holding new runs')
   })
   test('every tooltip is three short lines at most, however large the figures and long the labels', () => {
     const tips: Tip[] = [
       queueTip({ at: 60_000, waiting: 120, running: 12 }, 12),
       queueTip({ at: 60_000, waiting: 0, running: 0 }, 128),
-      loadTip({ at: 60_000, load: 123.45 }, { loadAbove: 99.9 }),
-      loadTip({ at: 60_000, load: 0 }, { loadAbove: 99.9 }),
+      cpuTip({ at: 60_000, load: 123.45, cpu: 100 }, { idleAbove: 95 }),
+      cpuTip({ at: 60_000, load: 0, cpu: 0 }, { idleAbove: 5 }),
     ]
     for (const one of tips) {
       const lines = tipLines(one)
@@ -358,9 +359,9 @@ describe('the tiles drawn at each width', () => {
     fireEvent.keyDown(queue, { key: 'Escape' })
     expect(tip('tile-queue').textContent).toBe('')
     fireEvent.focus(plot('tile-load'))
-    expect(tip('tile-load').textContent).toBe(`Load 2.4Paused above 9${clock(120_000)}Change the load limit…`)
+    expect(tip('tile-load').textContent).toBe(`CPU 30% busyPaused above 70%${clock(120_000)} · load 2.4Change the CPU limit…`)
     fireEvent.keyDown(plot('tile-load'), { key: 'ArrowLeft' })
-    expect(tip('tile-load').textContent).toContain('Load 3.2')
+    expect(tip('tile-load').textContent).toContain('CPU 38% busy')
     fireEvent.keyDown(plot('tile-queue'), { key: 'Home' })
     expect(tip('tile-queue').textContent).toBe(`None waiting0 / 2 running${clock(5000 - 30 * 60_000)}Change runs at once…`)
     fireEvent.blur(plot('tile-queue'))

@@ -25,7 +25,7 @@ const finished = (i: number) => ({
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'queue-wire-'))
   writeFileSync(join(dir, 'runs.json'), JSON.stringify({ version: 1, runs: Array.from({ length: 300 }, (_, i) => finished(i)) }))
-  q = new Queue({ dir, capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0 })
+  q = new Queue({ dir, capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }) })
   wire.length = 0
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://127.0.0.1:1')

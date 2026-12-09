@@ -3,17 +3,17 @@ import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, XAxis, YAx
 
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
-import { CHART_HINTS, clock, HEAD_HEIGHT, holding, loadAgainst, loadTip, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, strainSaid, SUB_HEIGHT, tileLayout, type TileLayout } from '@/glance'
+import { CHART_HINTS, clock, cpuAgainst, cpuSamples, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, strainSaid, SUB_HEIGHT, tileLayout, type TileLayout } from '@/glance'
 import { useBox } from '@/use-box'
 import type { Machine } from '@/wire/api'
 
 import type { RunView } from '../../queue/queue.ts'
-import { LOAD_KEY, loadText, MOST_KEY } from '../../queue/load.ts'
+import { IDLE_KEY, loadText, MOST_KEY } from '../../queue/load.ts'
 
 /**
  * The two tiles a person reads at a glance: the waiting (how many runs are in line, over the last half
- * hour, with the running as a second, labelled line) and the strain (the machine's load against the limit
- * above which new runs wait). The latest results are not a tile: the list and the footer say them. Each says its numbers in words, and each chart is an image with its sentence: a chart is
+ * hour, with the running as a second, labelled line) and the strain (how busy the CPU is against the limit
+ * above which new runs wait; the load said beside it, as a number only). The latest results are not a tile: the list and the footer say them. Each says its numbers in words, and each chart is an image with its sentence: a chart is
  * never the only place a number is. Stacked as rows in a narrow container, side by side from 360 px.
  * The tiles have no cards: a hairline between them, tight padding, the plot edge to edge. In one
  * column a tile's title, words and number are one row with the plot directly under it (`tileLayout`):
@@ -23,14 +23,14 @@ import { LOAD_KEY, loadText, MOST_KEY } from '../../queue/load.ts'
  */
 
 const QUEUE: ChartConfig = { waiting: { label: 'Waiting', color: 'var(--chart-queue)' }, running: { label: 'Running', color: 'var(--chart-pass)' } }
-const LOAD: ChartConfig = { load: { label: 'Load', color: 'var(--chart-load)' } }
+const CPU: ChartConfig = { cpu: { label: 'CPU busy', color: 'var(--chart-load)' } }
 const MARGIN = { top: 2, right: 0, bottom: 0, left: 0 }
 /* Room for the top tick's text above the plot and the last time's below it, so no axis is clipped. */
 const AXES_MARGIN = { top: 6, right: 4, bottom: 0, left: 0 }
 
 /**
  * `width`: the tiles' row, when the tests say it; else measured. `onOpen`: pressing a chart opens the
- * setting it is about — the Load chart the load limit, the Waiting chart Runs at once.
+ * setting it is about — the CPU chart the CPU limit, the Waiting chart Runs at once.
  */
 export function Glance({ runs, machine, now, width, onOpen }: { runs: readonly RunView[]; machine: Machine; now: number; width?: number; onOpen?: (key: string) => void }) {
   const row = useRef<HTMLDivElement>(null)
@@ -38,8 +38,8 @@ export function Glance({ runs, machine, now, width, onOpen }: { runs: readonly R
   const layout = tileLayout(width ?? measured?.width ?? null)
   const queue = queueNow(runs, machine)
   const over = queueOver(runs, now)
-  const samples = machine.samples ?? []
-  const held = holding(machine)
+  const samples = cpuSamples(machine.samples ?? [])
+  const held = holding(machine, queue.running)
   const top = niceTop(Math.max(1, ...over.map((one) => Math.max(one.waiting, one.running))))
   return (
     /* No cards: the grid's 1 px gap shows the border colour between tiles, which stand on the page's own background. */
@@ -53,24 +53,24 @@ export function Glance({ runs, machine, now, width, onOpen }: { runs: readonly R
       </Tile>
       <Tile
         layout={layout}
-        title="Load"
-        value={loadAgainst(machine)}
-        sub={held ? 'holding new runs' : `${machine.cores} cores`}
+        title="CPU"
+        value={cpuAgainst(machine)}
+        sub={held ? 'holding new runs' : `load ${loadText(machine.load)}`}
         subTone={held ? 'text-destructive' : undefined}
         testId="tile-load"
       >
-        <Plot said={strainSaid(machine, samples)} count={samples.length > 1 ? samples.length : 0} kind="line" height={layout.plot} tip={(i) => loadTip(samples[i]!, machine)} testId="tile-load" hint={onOpen ? CHART_HINTS.load : undefined} onOpen={onOpen ? () => onOpen(LOAD_KEY) : undefined}>
+        <Plot said={strainSaid(machine, machine.samples ?? [], queue.running)} count={samples.length > 1 ? samples.length : 0} kind="line" height={layout.plot} tip={(i) => cpuTip(samples[i]!, machine)} testId="tile-load" hint={onOpen ? CHART_HINTS.cpu : undefined} onOpen={onOpen ? () => onOpen(IDLE_KEY) : undefined}>
           {(active) =>
             samples.length > 1 ? (
               <AreaPlot
                 data={samples}
-                dataKey="load"
-                config={LOAD}
+                dataKey="cpu"
+                config={CPU}
                 axes={layout.axes}
                 active={active}
-                top={niceTop(Math.max(machine.loadAbove, ...samples.map((one) => one.load)) * 1.1)}
-                limit={machine.loadAbove}
-                format={(v) => loadText(v)}
+                top={100}
+                limit={100 - machine.idleAbove}
+                format={(v) => `${v}%`}
               />
             ) : null
           }
@@ -109,7 +109,7 @@ function AreaPlot<T extends { at: number }>({
   axes: boolean
   active: number | null
   top: number
-  /** The dashed line the value is held against: the load above which runs wait; none for the queue. */
+  /** The dashed line the value is held against: the CPU busy above which runs wait; none for the queue. */
   limit: number | null
   step?: boolean
   format: (value: number) => string

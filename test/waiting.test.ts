@@ -116,7 +116,7 @@ describe('the same refusal on every way in', () => {
   const dir = mkdtempSync(join(tmpdir(), 'queue-waiting-'))
   let q: Queue
   beforeEach(() => {
-    q = new Queue({ dir, capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0, sampler: null })
+    q = new Queue({ dir, capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), sampler: null })
   })
   afterEach(() => {
     q.stop()

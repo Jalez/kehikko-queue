@@ -201,7 +201,7 @@ describe('reading takes the report back, wherever it is read', () => {
   const queueWith = (read: string[]) => {
     const dir = mkdtempSync(join(tmpdir(), 'queue-reports-'))
     made.push(dir)
-    return new Queue({ dir, capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0, read: (id) => read.push(id) })
+    return new Queue({ dir, capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), read: (id) => read.push(id) })
   }
   const call = async (q: Queue, name: string, args: Record<string, unknown>) => {
     const reply = await mcp({ id: 1, method: 'tools/call', params: { name, arguments: args } }, new URLSearchParams(), q)
@@ -242,7 +242,7 @@ describe('reading takes the report back, wherever it is read', () => {
     const h = harness()
     const dir = mkdtempSync(join(tmpdir(), 'queue-reports-'))
     made.push(dir)
-    const q = new Queue({ dir, capacity: () => ({ most: 2, loadAbove: 100, waitMs: 600_000 }), load: () => 0, ended: (run, watched) => h.reports.ended(run, watched), read: (id) => h.reports.read(id) })
+    const q = new Queue({ dir, capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run, watched) => h.reports.ended(run, watched), read: (id) => h.reports.read(id) })
     const readIt = q.enqueue(ask(['sh', '-c', 'exit 1']))
     const leftIt = q.enqueue(ask(['sh', '-c', 'exit 0']))
     await q.wait(readIt.id, 5000)

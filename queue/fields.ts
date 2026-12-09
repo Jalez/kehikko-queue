@@ -17,8 +17,8 @@ const KIND_FIELDS: Array<{ kind: keyof typeof LIMIT_DEFAULTS; label: string; wha
 /** How many dev servers may be leased at once, before the person says otherwise. */
 export const LEASES_DEFAULT = 3
 
-export { autoLoad, loadLimitSaid, loadText, LOAD_KEY, MOST_KEY } from './load.ts'
-import { autoLoad, loadText, LOAD_KEY, MOST_KEY } from './load.ts'
+export { IDLE_DEFAULT, IDLE_KEY, idleLimitSaid, loadText, MOST_KEY } from './load.ts'
+import { IDLE_DEFAULT, IDLE_KEY, MOST_KEY } from './load.ts'
 
 /**
  * How much may run at once, as the person sets it in Kehikot's Settings › Modules (protocol 2.15.0).
@@ -37,9 +37,9 @@ export const settingsFor = (cores: number): SettingField[] => settingsDeclaratio
     personOnly: true,
   },
   {
-    key: LOAD_KEY,
-    label: 'Pause new runs above load',
-    description: `New runs wait while this computer's load is above this number: its 1-minute load average, the number and the dashed line on Queue's Load chart. It has ${cores} cores, so a load of ${cores} keeps every core busy. 0 lets Queue decide: ${loadText(autoLoad(cores))} here.`,
+    key: IDLE_KEY,
+    label: 'Start new runs while CPU idle is at least (%)',
+    description: `New runs wait while less than this share of this computer's ${cores} cores is idle, over the last few seconds: the dashed line on Queue's CPU chart. They also wait while macOS reports critical memory pressure, and only half of Runs at once start while it reports a warning. The load average is shown but decides nothing. 0 lets Queue decide: ${IDLE_DEFAULT}%.`,
     type: 'number',
     default: 0,
     scope: 'machine',
@@ -48,7 +48,7 @@ export const settingsFor = (cores: number): SettingField[] => settingsDeclaratio
   {
     key: 'wait',
     label: 'Start anyway after (minutes)',
-    description: 'A run that has waited this long for the load to fall starts when a slot is free, so nothing waits forever.',
+    description: 'A run that has waited this long for the CPU or memory to ease starts when a slot is free, so nothing waits forever.',
     type: 'number',
     default: 10,
     scope: 'machine',
