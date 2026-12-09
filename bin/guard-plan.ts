@@ -21,9 +21,19 @@ const ORDER: readonly HeavyKind[] = ['e2e', 'build', 'typecheck', 'verify', 'tas
 
 export type Plan = { queue: HeavyKind } | { direct: string }
 
-/** The simple commands of a shell line: split on `&&`, `||`, `;`, `|`, `&` and newlines, outside quotes. */
+/**
+ * The simple commands of a shell line: split on `&&`, `||`, `;`, `|`, `&` and newlines, outside quotes.
+ * A comment (`#` where a word starts) runs to the end of its line. A here-document's body (`<<EOF` …
+ * `EOF`, `<<'EOF'`, `<<-EOF`) is what a command reads, not what runs: prose in a
+ * `gh issue create --body-file - <<'EOF'` that mentions a loop is no loop (Jalez/kehikko#567). Read
+ * as commands all the same: the `$(…)` an unquoted body runs, and a body a shell runs as its script
+ * (`bash <<EOF`, `. /dev/stdin <<EOF`, `cat <<EOF | sh`). `<<` inside `$(( ))` is a shift, and `<<<`
+ * a here-string. The same rules as the protocol's `shellCommands`, which the agents' guards read
+ * with; a copy because this file imports only node's own modules (the CLI is linked onto PATH as is).
+ */
 export function simpleCommands(line: string): string[][] {
   const out: string[][] = []
+  const pending: Here[] = []
   let words: string[] = []
   let word = ''
   let has = false
@@ -52,6 +62,17 @@ export function simpleCommands(line: string): string[][] {
     } else if (c === '\\' && at + 1 < line.length) {
       word += line[++at]
       has = true
+    } else if (c === '#' && !has) {
+      const nl = line.indexOf('\n', at)
+      at = (nl === -1 ? line.length : nl) - 1
+    } else if (c === '<' && line[at + 1] === '<' && line[at + 2] !== '<' && line.lastIndexOf('((', at) <= line.lastIndexOf('))', at)) {
+      endWord()
+      const read = hereOpened(line, at + 2, words)
+      if (read.here) pending.push(read.here)
+      at = read.next - 1
+    } else if (c === '\n' && pending.length) {
+      endCommand()
+      at = hereBodies(line, at, pending.splice(0), out)
     } else if (c === ' ' || c === '\t') endWord()
     else if (c === ';' || c === '\n' || c === '|' || c === '&' || c === '(' || c === ')') endCommand()
     else {
@@ -61,6 +82,91 @@ export function simpleCommands(line: string): string[][] {
   }
   endCommand()
   return out
+}
+
+/** A here-document opened on a line: its delimiter, and how its body is read. */
+interface Here {
+  delimiter: string
+  tabs: boolean
+  quoted: boolean
+  script: boolean
+  at: number
+}
+
+const SCRIPT_READERS = new Set(['sh', 'bash', 'zsh', 'dash', 'source', '.'])
+
+/** The delimiter after `<<` at `from`, and whether the command so far is a shell that runs the body. */
+function hereOpened(line: string, from: number, words: readonly string[]): { here: Here | null; next: number } {
+  let j = from
+  const tabs = line[j] === '-'
+  if (tabs) j++
+  while (j < line.length && (line[j] === ' ' || line[j] === '\t')) j++
+  let delimiter = ''
+  let quoted = false
+  for (; j < line.length && !' \t\n;&|<>()'.includes(line[j]!); j++) {
+    const d = line[j]!
+    if (d === "'" || d === '"') {
+      quoted = true
+      const close = line.indexOf(d, j + 1)
+      const end = close === -1 ? line.length : close
+      delimiter += line.slice(j + 1, end)
+      j = end
+    } else if (d === '\\' && j + 1 < line.length) {
+      quoted = true
+      delimiter += line[++j]
+    } else delimiter += d
+  }
+  const program = words.find((one) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(one))
+  const script = program !== undefined && SCRIPT_READERS.has(base(program)) && !words.some((one) => /^-[a-z]*c[a-z]*$/.test(one))
+  return { here: delimiter ? { delimiter, tabs, quoted, script, at: j } : null, next: j }
+}
+
+/** A shell after a pipe with no `-c`: what the pipe carries is its script (`cat <<EOF | sh`). */
+const PIPED_SHELL = /\|\s*(?:\S*\/)?(?:sh|bash|zsh|dash)(?=[\s;&|)]|$)(?![^|;&\n]*\s-[a-z]*c)/
+
+/** The `$(…)` (balanced) an unquoted body runs. */
+function substitutions(body: string): string[] {
+  const out: string[] = []
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] === '\\') i++
+    else if (body[i] === '$' && body[i + 1] === '(') {
+      let depth = 1
+      let j = i + 2
+      for (; j < body.length && depth; j++) {
+        if (body[j] === '(') depth++
+        else if (body[j] === ')') depth--
+      }
+      out.push(body.slice(i + 2, depth ? j : j - 1))
+      i = j - 1
+    }
+  }
+  return out
+}
+
+/** The bodies of the here-documents opened on the line ending at `newline`; where reading goes on (the last delimiter line's newline). */
+function hereBodies(line: string, newline: number, docs: readonly Here[], out: string[][]): number {
+  let at = newline + 1
+  for (const doc of docs) {
+    const piped = PIPED_SHELL.test(line.slice(doc.at, newline))
+    const body: string[] = []
+    let ended = false
+    while (at < line.length) {
+      const nl = line.indexOf('\n', at)
+      const end = nl === -1 ? line.length : nl
+      const raw = line.slice(at, end).replace(/\r$/, '')
+      at = end + 1
+      if ((doc.tabs ? raw.replace(/^\t+/, '') : raw) === doc.delimiter) {
+        ended = true
+        break
+      }
+      body.push(raw)
+    }
+    const text = body.join('\n')
+    if (doc.script || piped) out.push(...simpleCommands(text))
+    else if (!doc.quoted) for (const one of substitutions(text)) out.push(...simpleCommands(one))
+    if (!ended) return line.length
+  }
+  return Math.min(at, line.length) - 1
 }
 
 const base = (word: string) => (word.split('/').pop() ?? '').replace(/\.(m?js|cjs)$/, '')

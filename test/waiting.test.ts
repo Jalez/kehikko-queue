@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { guardDecision, type PlacedGuard } from 'kehikot-module-protocol'
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
+import { simpleCommands } from '../bin/guard-plan.ts'
 import { refusalFor, waitsIn } from '../bin/waiting.ts'
 import { ASK, mcp } from '../doors.ts'
 import { cliDoor, TOKEN_HEADER } from '../queue/cli-door.ts'
@@ -77,6 +78,37 @@ describe('commands that wait are not queued (issue #48)', () => {
     expect(refusalFor(['sleep', '5'])).toContain('it sleeps')
     expect(refusalFor(['bun', 'test', 'watch.test.ts'])).toBeNull()
     expect(refusalFor([])).toBeNull()
+  })
+})
+
+describe('here-documents and comments are data, real loops still wait (Jalez/kehikko#567)', () => {
+  const sh = (line: string) => refusalFor(['sh', '-c', line])
+  test('prose in a here-document body, a quoted string or a comment does not wait', () => {
+    for (const line of [
+      `gh issue create --title "A wait" --body-file - <<'EOF'\nThe agent ran\nwhile true; do glab ci status; sleep 60; done\nuntil it passed, and\nwatch -n 5 was refused too.\nEOF`,
+      'cat <<-END > notes.md\n\tsleep 60 is prose\n\tEND\necho done',
+      'paste <<A /dev/stdin <<"B"\nsleep 1\nA\nwhile true\nB\nls',
+      `git commit -m "while true; do sleep 60; done"`,
+      'ls # then sleep 60',
+      `cat <<'EOF'\nnow: $(sleep 60)\nEOF`,
+      `grep x <<< "sleep 5"`,
+      'cat <<EOF\nsleep 60',
+    ]) expect([line, sh(line)]).toEqual([line, null])
+  })
+  test('a real loop still waits: on the line, after a body, in a body a shell runs, in an unquoted body’s $(…)', () => {
+    for (const line of [
+      'while true; do glab ci status; sleep 60; done',
+      `cat <<'EOF' > x\nprose\nEOF\nsleep 60`,
+      'bash <<EOF\nwhile true; do sleep 60; done\nEOF',
+      `cat <<'EOF' | sh\nsleep 60\nEOF`,
+      '. /dev/stdin <<EOF\nsleep 60\nEOF',
+      'cat <<EOF\nnow: $(sleep 60)\nEOF',
+      'echo $((1<<2))\nsleep 5',
+      'gh#41 && sleep 5',
+    ]) expect([line, sh(line)]).toEqual([line, expect.stringContaining('Not queued')])
+  })
+  test('the reader splits as the protocol does: comments and here-documents left out', () => {
+    expect(simpleCommands(`echo hi # sleep 5\ngh issue create --body-file - <<'EOF'\nwhile true\nEOF\nls`)).toEqual([['echo', 'hi'], ['gh', 'issue', 'create', '--body-file', '-'], ['ls']])
   })
 })
 
