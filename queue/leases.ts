@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { alive, capLog, exitFile, exitOf, logFile, readLog, shellSpawner, stopGroup, tailOf, type Spawner } from './runner.ts'
 import type { Asker, By } from './queue.ts'
+import { askedSaid } from './who.ts'
 
 /**
  * Dev-server leases: a few slots (Settings › Modules, "Dev servers at once") in which an agent runs
@@ -335,5 +336,5 @@ export class Leases {
 export function leaseSaid(lease: LeaseView, now = Date.now()): string {
   const left = Math.max(0, Math.round((lease.until - now) / 60_000))
   const head = `${lease.id} — dev server ${JSON.stringify(lease.label)} on port ${lease.port} (http://localhost:${lease.port}) — ${lease.state === 'running' ? `running, ${left} min left` : 'stopped'}`
-  return [head, `  from ${lease.asker.said}`, `  in ${lease.cwd}: ${lease.argv.join(' ').slice(0, 200)}`, lease.state === 'ended' && lease.why ? `  ${lease.why}` : ''].filter(Boolean).join('\n')
+  return [head, `  from ${askedSaid(lease.asker)}`, `  in ${lease.cwd}: ${lease.argv.join(' ').slice(0, 200)}`, lease.state === 'ended' && lease.why ? `  ${lease.why}` : ''].filter(Boolean).join('\n')
 }

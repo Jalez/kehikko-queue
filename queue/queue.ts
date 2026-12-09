@@ -51,6 +51,12 @@ export interface Asker {
   conversation: string | null
   /** The agent session that asked, as its agent CLI names it (passed by a hook, `--session`, or read from its environment). */
   session?: string | null
+  /**
+   * The asking session's address as Kehikot's `send_message` takes it, `{ module, session }` with the whole id
+   * (issue #59), as the HOST worked it out for the place token it carried (`DoorPlace.address`). Null or absent:
+   * no place token, or an older host.
+   */
+  address?: { module: string; session: string } | null
   /** Which agent asked, in its own words: a subagent's name, "claude-code". */
   agent?: string | null
   /**

@@ -180,6 +180,7 @@ export function cliDoor(options: CliDoorOptions): Before {
         said: `${from || 'a shell'}${place ? ` in ${place.projectName ?? place.project}${place.epic ? ` › ${place.epic}` : ''}` : ''}, in ${cwd.value}`,
         token: place ? token : null,
         conversation: place?.conversation ?? null,
+        address: place?.address ?? null,
         ...whoOf(body),
       }
       const epic = epicOf(body.epic) ?? place?.epic ?? null
@@ -307,7 +308,7 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
       project: place?.project ?? projectOf(cwd.value),
       range,
       ttlMs: minutes * 60_000,
-      asker: { via: 'cli', said: `${from || 'a shell'}, in ${cwd.value}`, token: place ? token : null, conversation: place?.conversation ?? null, ...whoOf(body) },
+      asker: { via: 'cli', said: `${from || 'a shell'}, in ${cwd.value}`, token: place ? token : null, conversation: place?.conversation ?? null, address: place?.address ?? null, ...whoOf(body) },
       sessionPid,
     })
     if (typeof taken === 'string') return refuse(409, taken)
