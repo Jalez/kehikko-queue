@@ -1,31 +1,52 @@
-import { cpuBusy, type Busy } from './queue/busy.ts'
+import { SAMPLE_MS } from './queue/busy.ts'
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 
 import { events, publish, watching, type Stream } from 'kehikot-module-protocol/serve'
 
 /**
- * Telling the page that the queue or a run's output changed, over one held stream each: the page
- * never asks on a clock (protocol 2.32.0, `events`/`subscribe`). What travels is that there IS news;
- * the page reads `/api/runs` or `/api/output` again, the doors it already reads.
+ * Telling the page what changed, over one held stream each: the page never asks on a clock (protocol
+ * 2.32.0, `events`/`subscribe`).
  *
- * - **The queue** (`/api/runs/events`, topic `runs`): published at every change of a run's state —
- *   asked for (`queue_run`, the CLI), started, finished, cancelled (`queue_cancel`, the page), moved —
- *   from the queue's own `changed` (`runsChanged`). The queue's existing look at the load (`tick`, its
- *   scheduling) also publishes when what a waiting run says has changed ("held: CPU 85% busy …,
- *   or in 4 minutes anyway"), which moves with the machine and the clock and with no run changing
- *   (`waitingMoved`), and when the CPU, the memory pressure or the load has moved (`busyMoved`), for the strain
- *   chart. Nothing is published while no page follows the queue.
+ * - **The queue and the machine** (`/api/runs/events`, topic `runs`): the stream CARRIES the change, so
+ *   the page draws it without asking again. As it opens it is sent the whole queue and the CPU chart's
+ *   points (`Pushes.initial`); after that, each change of the queue as a delta against what the stream
+ *   last sent (`Pushes.runs`, `queue/feed.ts`) — at every change of a run's state (asked for, started,
+ *   finished, cancelled, moved: `runsChanged`), and when what a waiting run says has moved
+ *   (`waitingMoved`, after the queue's look at the machine: "held: 1 core free, needs 2 …, or in 4
+ *   minutes anyway") — and each new look at the CPU as one point (`cpuPoint`). While a stream is open,
+ *   and only then, the page's sampler looks at the CPU every `SAMPLE_MS` (`Pushes.sample`); nothing new
+ *   runs on a timer while no page follows the queue, and nothing is published.
  * - **A run's output** (`/api/output/events?id=…`, topic `output:<id>`): the run writes its log
  *   itself (its own process, straight into the file, so that it outlives a restart of this module).
  *   While a page follows one that is running, the server watches that log file and looks at its size
- *   every `STAT_MS` where the watch is not told (Bun), and publishes when it grew (`look`).
+ *   every `STAT_MS` where the watch is not told (Bun), and publishes when it grew (`look`). The page
+ *   reads the new bytes from `/api/output` on that news.
  */
 
 export const RUNS_EVENTS = '/api/runs/events'
 export const OUTPUT_EVENTS = '/api/output/events'
 
-/** The news itself. The page re-reads on any event; the first is sent as a stream opens. */
+/** A run's output grew: the page reads `/api/output` from where it is. The first is sent as a stream opens. */
 export const NEWS = { changed: true } as const
+
+/**
+ * What the queue stream carries, and the sampler it keeps going (`doors.ts` gives them; the defaults
+ * are a queue stream that says nothing, for tests of the output stream alone).
+ * - `initial`: the whole queue and the CPU chart's points, for a stream that opens.
+ * - `runs`: the queue's change since the stream last sent it, or null when nothing differs.
+ * - `sample`: look at the CPU once (the look hands its point to `cpuPoint`).
+ */
+export interface Pushes {
+  initial(): unknown
+  runs(): unknown
+  sample(): void
+}
+let pushes: Pushes = { initial: () => undefined, runs: () => null, sample: () => {} }
+export function pushWith(next: Pushes): void {
+  pushes = next
+}
+
+export { SAMPLE_MS }
 
 export const RUNS_TOPIC = 'runs'
 export const outputTopic = (id: string) => `output:${id}`
@@ -47,7 +68,8 @@ function say(topic: string, gap = 0): void {
     setTimeout(() => {
       pending.delete(topic)
       lastSaid.set(topic, Date.now())
-      publish(topic, NEWS)
+      const data = topic === RUNS_TOPIC ? pushes.runs() : NEWS
+      if (data !== null && data !== undefined) publish(topic, data)
     }, wait),
   )
 }
@@ -70,20 +92,32 @@ export function waitingMoved(said: () => string): void {
   runsChanged()
 }
 
-let busyWas: string | null = null
-/**
- * After the queue's look at the machine: publish when the CPU (to 5%), the memory pressure
- * or the load (to one decimal) has moved, so the page's strain chart follows it. `busy` is asked only
- * while a page follows the queue.
- */
-export function busyMoved(busy: () => Busy): void {
-  if (watching(RUNS_TOPIC) === 0) return
-  const { load, idle, pressure } = busy()
-  const now = `${idle === null ? '-' : Math.round(cpuBusy(idle) / 5) * 5}|${pressure ?? '-'}|${load.toFixed(1)}`
-  if (now === busyWas) return
-  busyWas = now
-  runsChanged()
+/** Push `data` to every page that follows the queue now, without the settle (a stream opening brings the others level). */
+export function publishNow(data: unknown): void {
+  publish(RUNS_TOPIC, data)
 }
+
+/** A new look at the CPU: one point of the chart, sent as it is to every page that follows the queue. */
+export function cpuPoint(point: unknown): void {
+  if (watching(RUNS_TOPIC) > 0) publish(RUNS_TOPIC, { point })
+}
+
+/* The page's sampler: one interval, only while a page follows the queue. */
+let sampler: ReturnType<typeof setInterval> | null = null
+function sampleWhileWatched(): void {
+  if (sampler || watching(RUNS_TOPIC) === 0) return
+  sampler = setInterval(() => {
+    if (watching(RUNS_TOPIC) === 0) return stopSampling()
+    pushes.sample()
+  }, SAMPLE_MS)
+  sampler.unref?.()
+}
+function stopSampling(): void {
+  if (sampler) clearInterval(sampler)
+  sampler = null
+}
+/** Whether the page's sampler runs (tests). */
+export const sampling = (): boolean => sampler !== null
 
 /** How often the server looks at a followed running run's log size: the fallback when its watch is silent. */
 export const STAT_MS = 750
@@ -157,6 +191,7 @@ function look(id: string, sizeOf: (id: string) => number | null): void {
 
 /** Stop every watcher and timer (tests, and a server that stops). */
 export function stopWatching(): void {
+  stopSampling()
   for (const id of [...followed.keys()]) unfollow(id)
   for (const timer of pending.values()) clearTimeout(timer)
   pending.clear()
@@ -177,7 +212,7 @@ export function forgetSaid(): void {
  */
 export function makeStream(logOf: (id: string) => string | null, sizeOf: (id: string) => number | null): Stream {
   const inner = events((path, query) => {
-    if (path === RUNS_EVENTS) return { topic: RUNS_TOPIC, initial: NEWS }
+    if (path === RUNS_EVENTS) return { topic: RUNS_TOPIC, initial: () => pushes.initial() }
     if (path === OUTPUT_EVENTS) {
       const id = query.get('id')
       if (!id) return null
@@ -187,6 +222,16 @@ export function makeStream(logOf: (id: string) => string | null, sizeOf: (id: st
   })
   return (method, path, query, emit, ticket) => {
     const opened = inner(method, path, query, emit, ticket)
+    if (path === RUNS_EVENTS && opened && 'close' in opened) {
+      sampleWhileWatched()
+      /* The last page closing stops the sampler at once, not at its next turn. */
+      return {
+        close: () => {
+          opened.close()
+          if (watching(RUNS_TOPIC) === 0) stopSampling()
+        },
+      }
+    }
     const id = query.get('id')
     if (path !== OUTPUT_EVENTS || !id || !opened || !('close' in opened)) return opened
     /* Once the stream is on the topic (so `watching` counts it): the watch, and the look. */

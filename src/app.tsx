@@ -14,12 +14,12 @@ import { headerItems, pressed, showingOf, type Showing } from '@/header'
 import { atLeast, levelOf, unreachableSaid, type Box, type Level } from '@/glance'
 import { inboxItems, runIdOf } from '@/inbox'
 import { useBox } from '@/use-box'
-import { api as realApi, type Api, type Overview } from '@/wire/api'
+import { api as realApi, type Api, type Overview, type Point } from '@/wire/api'
 import { useKehikot, type Host } from '@/wire/use-kehikot'
 
 import { jumpFor, originOf, type GotoParams } from '../queue/origin.ts'
 import { kindSaid } from '../queue/kinds.ts'
-import { busySaid } from '../queue/busy.ts'
+import { busySaid, kept } from '../queue/busy.ts'
 import type { RunView } from '../queue/queue.ts'
 import type { LeaseView } from '../queue/leases.ts'
 import { askedSaid, whoAsked } from '../queue/who.ts'
@@ -104,25 +104,32 @@ export function Screen({
   const partName = useCallback((id: string) => host.parts.find((part) => part.id === id)?.heading || id, [host.parts])
   const jump = (run: RunView) => <JumpButton run={run} host={host} partName={partName} onSaid={setJumpSaid} />
 
-  const read = useCallback(() => {
-    api.runs().then(
-      (got) => {
-        setOverview(got)
-        setSaid(null)
-        setReadFailed(false)
-        setSeenAt(now())
-      },
-      (error: unknown) => {
-        setReadFailed(true)
-        setSaid(error instanceof Error ? error.message : String(error))
-      },
-    )
+  /* The CPU chart's points: the last few minutes as the stream opens, then each new look, pushed. */
+  const [points, setPoints] = useState<Point[]>([])
+  const drawOverview = useCallback(
+    (got: Overview) => {
+      setOverview(got)
+      setSaid(null)
+      setReadFailed(false)
+      setSeenAt(now())
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api])
+    [],
+  )
+  const failed = useCallback((error: unknown) => {
+    setReadFailed(true)
+    setSaid(error instanceof Error ? error.message : String(error))
+  }, [])
 
-  /* Read when the server says the queue changed, never on a clock; the stream says so once as it
-     opens, so this is also the first read, and again whenever the page is shown after being hidden. */
-  useEffect(() => api.changes(read), [api, read])
+  /* The queue and the machine as the server pushes them, never asked on a clock: the stream sends the
+     whole as it opens (and again whenever the page is shown after being hidden), then every change. */
+  const [follows, setFollows] = useState(0)
+  useEffect(
+    () => api.follow({ overview: drawOverview, points: setPoints, point: (one) => setPoints((was) => kept(was, one)), failed }),
+    [api, drawOverview, failed, follows],
+  )
+  /* The cover's Retry: follow the stream again, which sends the whole as it opens. */
+  const read = useCallback(() => setFollows((n) => n + 1), [])
 
   /* The Inbox: every run of the last day, filed under its own project, quietly: nothing needs the person. */
   const { activity } = host
@@ -130,16 +137,7 @@ export function Screen({
     if (overview && host.where === 'hosted') activity(inboxItems(overview.runs, now()))
   }, [activity, overview, host.where, now])
 
-  const act = (done: Promise<Overview>) =>
-    done.then(
-      (got) => {
-        setOverview(got)
-        setSaid(null)
-        setReadFailed(false)
-        setSeenAt(now())
-      },
-      (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
-    )
+  const act = (done: Promise<Overview>) => done.then(drawOverview, (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)))
 
   const runs = useMemo(() => {
     const all = overview?.runs ?? []
@@ -180,7 +178,7 @@ export function Screen({
      what went wrong, so a container folded to its header and footer still says them. An older host
      draws no footer, and the page keeps saying what went wrong itself. */
   const drawsFooter = host.where === 'hosted' && host.drawsFooter === true
-  const footerSaid = drawsFooter && !cover ? JSON.stringify(footerItems(lost ? { runs: [], machine: null, trouble: unreachableSaid(seenAt, now()), leases: [] } : { runs, machine: overview?.machine ?? null, trouble: said, leases: overview?.leases ?? [] })) : null
+  const footerSaid = drawsFooter && !cover ? JSON.stringify(footerItems(lost ? { runs: [], machine: null, points: [], trouble: unreachableSaid(seenAt, now()), leases: [] } : { runs, machine: overview?.machine ?? null, points, trouble: said, leases: overview?.leases ?? [] })) : null
   const { footer } = host
   useEffect(() => {
     if (footerSaid) footer?.(JSON.parse(footerSaid))
@@ -221,8 +219,8 @@ export function Screen({
               </p>
             ) : null}
             <div className={`flex min-h-0 flex-col ${level === 'glance' || level === 'list' ? 'gap-2' : 'gap-3'} ${lost ? 'opacity-50 grayscale' : ''}`} data-stale={lost ? 'true' : undefined} data-testid="numbers">
-            {overview ? <Glance runs={runs} machine={overview.machine} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
-            {overview && level === 'full' ? <MachineLine overview={overview} /> : null}
+            {overview ? <Glance runs={runs} machine={overview.machine} points={points} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
+            {overview && level === 'full' ? <MachineLine overview={overview} now={points.at(-1) ?? null} /> : null}
             {jumpSaid ? (
               <p className="text-muted-foreground text-xs" role="status" data-testid="jump-said">
                 {jumpSaid}
@@ -297,11 +295,11 @@ export function Screen({
   )
 }
 
-function MachineLine({ overview }: { overview: Overview }) {
+function MachineLine({ overview, now }: { overview: Overview; now: Point | null }) {
   const { machine } = overview
   return (
     <p className="text-muted-foreground text-xs" data-testid="machine">
-      {machine.cores} cores · {busySaid(machine)} · at most {machine.most} at once{perKindSaid(machine.perKind)} · nothing new above {Math.round(100 - machine.idleAbove)}% CPU busy or at critical memory pressure, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
+      {now ? busySaid(now) : `${machine.cores} cores`} · at most {machine.most} at once{perKindSaid(machine.perKind)} · {Math.round(machine.idleAbove)}% kept free for you; a run waits for its own cores on top, or at critical memory pressure, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
     </p>
   )
 }

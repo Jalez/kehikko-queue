@@ -1,0 +1,9 @@
+{
+  "name": "kehikko-queue-visual",
+  "private": true,
+  "description": "The tool that photographs Queue's page in a fixture (.github/workflows/visual.yml). Not part of the module.",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

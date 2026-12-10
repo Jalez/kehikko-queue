@@ -20,17 +20,16 @@ import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './queu
 import { runEnv } from './queue/env.ts'
 import { originFromCwd, originFromPlace } from './queue/origin-find.ts'
 import { Feed } from './queue/feed.ts'
-import { busyMoved, makeStream, runsChanged, waitingMoved } from './live.ts'
-import { Strain } from './queue/strain.ts'
+import { cpuPoint, makeStream, publishNow, pushWith, runsChanged, waitingMoved } from './live.ts'
 import { logFile } from './queue/runner.ts'
 import { cliToken, logsDir, queueDir } from './queue/machine.ts'
 import { askedSaid, placeSaid } from './queue/who.ts'
 import { ended, Queue, RUN_KINDS, type Asker, type Run, type RunView } from './queue/queue.ts'
 import { minutes, type Move } from './queue/schedule.ts'
-import { SETTINGS, busyNow, capacityOf, cores, leasesOf, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
-import { busySaid, idleLimitSaid, type Busy } from './queue/busy.ts'
+import { SAMPLER, SETTINGS, busyNow, capacityOf, cores, leasesOf, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
+import { busySaid, idleLimitSaid } from './queue/busy.ts'
 import { leaseSaid, Leases, rangeOf, TTL_DEFAULT_MS } from './queue/leases.ts'
-import { KIND_WORDS, LIMITED } from './queue/kinds.ts'
+import { coresNeededSaid, KIND_WORDS, LIMITED } from './queue/kinds.ts'
 import { guardSettingsOf, guardsFor } from './queue/guards.ts'
 import { idleSaid } from './queue/idle.ts'
 import { refusalFor } from './bin/waiting.ts'
@@ -64,26 +63,21 @@ export const ASK: { options: HostHasProjectOptions } = { options: {} }
 /** Where the queue keeps its state. Read once: a process has one queue. */
 export const DIR = queueDir()
 
-/** CPU and load over the last few minutes, sampled at the queue's own look at the machine: what the page's strain chart draws. */
-export const STRAIN = new Strain()
-
 /**
  * How a queue tells the page (`live.ts`): every change of a run, and, after each look at the machine,
- * what the waiting runs say when it has moved. With `busy`, that look also samples the machine for the
- * strain chart and tells the page when it moved. The page is told, never left to ask.
+ * what the waiting runs say when it has moved. The page is told, never left to ask.
  */
-export const toldOf = (get: () => Queue | null, busy?: () => Busy) => ({
+export const toldOf = (get: () => Queue | null) => ({
   changed: runsChanged,
   ticked: () => {
     /* Only what the WAITING runs say: a run that is not waiting has none, and counting it would
        tell the page "something moved" on every tick that merely has runs in the list. */
     waitingMoved(() => get()?.list().filter((run) => run.state === 'queued').map((run) => run.waiting ?? '').join('\n') ?? '')
-    if (!busy) return
-    const now = busy()
-    STRAIN.add(Date.now(), now)
-    busyMoved(() => now)
   },
 })
+
+/* Each look at the CPU, the queue's or the page's sampler's, is one point of the chart, pushed to the page. */
+SAMPLER.listen(cpuPoint)
 
 /** The one queue of this process. Tests make their own with `new Queue`. */
 let held: Queue | null = null
@@ -97,7 +91,7 @@ export function queue(): Queue {
     publish: (project, runs) => {
       publish(project, runs)
     },
-    ...toldOf(() => held, busyNow),
+    ...toldOf(() => held),
     tickMs: 5000,
     ended: (run, watched) => reports.ended(run, watched),
     read: (id) => reports.read(id),
@@ -452,7 +446,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const running = all.filter((run) => run.state === 'running')
     const finished = all.filter((run) => ended(run.state)).slice(0, 15)
     const cap = capacityOf(valuesOf(DIR), cores())
-    const head = `This computer: ${cores()} cores, ${busySaid(busyNow())}. At most ${cap.most} at once (${limitsSaid(cap.perKind)}); ${idleLimitSaid(cap.idleAbove).toLowerCase()} or memory pressure is critical (half as many at once while it is high), until a run has waited ${minutes(cap.waitMs)}.`
+    const head = `This computer: ${cores()} cores, ${busySaid(busyNow())}. At most ${cap.most} at once (${limitsSaid(cap.perKind)}). ${idleLimitSaid(cap.idleAbove)} (${coresNeededSaid()}); nothing new starts at critical memory pressure (half as many at once while it is high). A run that has waited ${minutes(cap.waitMs)} starts anyway.`
     const part = (title: string, runs: RunView[]) => `${title} (${runs.length}):${runs.length ? `\n${runs.map(runSaid).join('\n')}` : ' none.'}`
     const leased = leases().list().filter((one) => one.state === 'running')
     const servers = `Dev servers (${leased.length} of ${leasesOf(valuesOf(DIR))}):${leased.length ? `\n${leased.map((one) => leaseSaid(one)).join('\n')}` : ' none.'}`
@@ -658,7 +652,8 @@ export function overview(q: Queue, leased: Leases = leases()) {
     ok: true,
     runs: q.list(),
     leases: leased.list(),
-    machine: { cores: cores(), ...busyNow(), most: capacity.most, idleAbove: capacity.idleAbove, waitMinutes: capacity.waitMs / 60_000, samples: STRAIN.list(), perKind: capacity.perKind, leasesMost: leasesOf(valuesOf(DIR)) },
+    /* The limits only: how busy the machine is travels as the CPU chart's points (`SAMPLER`), so a look at the CPU is not a change of the queue. */
+    machine: { cores: cores(), most: capacity.most, idleAbove: capacity.idleAbove, waitMinutes: capacity.waitMs / 60_000, perKind: capacity.perKind, leasesMost: leasesOf(valuesOf(DIR)) },
   }
 }
 
@@ -668,6 +663,8 @@ const FEED = new Feed<RunView, ReturnType<typeof overview>['machine'], ReturnTyp
 /**
  * The page's read: `since` is the token of the last answer it holds ('' for none), and the answer is
  * only what differs from it. A caller without `since` (the CLI's own tools, older pages) gets the whole.
+ * The page reads this only to act (`/api/act`) or to recover from a change it could not apply: what
+ * changed comes to it over the queue stream (`queuePushes`).
  */
 export function overviewFor(q: Queue, query: URLSearchParams) {
   if (!query.has('since')) return overview(q)
@@ -675,6 +672,37 @@ export function overviewFor(q: Queue, query: URLSearchParams) {
   const since = query.get('since')
   return FEED.read({ runs: now.runs, machine: now.machine, leases: now.leases }, since && /^\d+$/.test(since) ? Number(since) : null)
 }
+
+/**
+ * What the queue stream carries (`live.ts`): every page that follows it holds the same queue, the last
+ * one pushed (`pushed`), so a change is one delta for all of them. A stream that opens is first brought
+ * level (what changed is pushed to the others), then sent the whole at that same token.
+ */
+export function queuePushes(q: () => Queue = queue) {
+  let pushed: number | null = null
+  const part = () => {
+    const now = overview(q())
+    return { runs: now.runs, machine: now.machine, leases: now.leases }
+  }
+  const runs = () => {
+    if (pushed === null) return null
+    const delta = FEED.read(part(), pushed)
+    pushed = delta.token
+    return delta.unchanged ? null : { feed: delta }
+  }
+  return {
+    initial: () => {
+      const level = runs()
+      if (level) publishNow(level)
+      const whole = FEED.read(part(), null)
+      pushed = whole.token
+      return { feed: whole, points: SAMPLER.points() }
+    },
+    runs,
+    sample: () => void SAMPLER.now(),
+  }
+}
+pushWith(queuePushes())
 
 export async function answer(
   method: string,

@@ -1,19 +1,20 @@
 import { useRef } from 'react'
-import { Area, AreaChart, CartesianGrid, ReferenceDot, ReferenceLine, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, CartesianGrid, Line, ReferenceDot, ReferenceLine, XAxis, YAxis } from 'recharts'
 
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
-import { CHART_HINTS, clock, cpuAgainst, cpuSamples, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, strainSaid, SUB_HEIGHT, tileLayout, type TileLayout } from '@/glance'
+import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
 import { useBox } from '@/use-box'
-import type { Machine } from '@/wire/api'
+import type { Machine, Point } from '@/wire/api'
 
 import type { RunView } from '../../queue/queue.ts'
-import { IDLE_KEY, loadText, MOST_KEY } from '../../queue/load.ts'
+import { IDLE_KEY, MOST_KEY } from '../../queue/load.ts'
 
 /**
  * The two tiles a person reads at a glance: the waiting (how many runs are in line, over the last half
- * hour, with the running as a second, labelled line) and the strain (how busy the CPU is against the limit
- * above which new runs wait; the load said beside it, as a number only). The latest results are not a tile: the list and the footer say them. Each says its numbers in words, and each chart is an image with its sentence: a chart is
+ * hour, with the running as a second, labelled line) and the whole computer (every core's busy share of the
+ * computer, stacked into the total, against the share kept free for the person; why the next run waits, in
+ * words). The latest results are not a tile: the list and the footer say them. Each says its numbers in words, and each chart is an image with its sentence: a chart is
  * never the only place a number is. Stacked as rows in a narrow container, side by side from 360 px.
  * The tiles have no cards: a hairline between them, tight padding, the plot edge to edge. In one
  * column a tile's title, words and number are one row with the plot directly under it (`tileLayout`):
@@ -23,23 +24,24 @@ import { IDLE_KEY, loadText, MOST_KEY } from '../../queue/load.ts'
  */
 
 const QUEUE: ChartConfig = { waiting: { label: 'Waiting', color: 'var(--chart-queue)' }, running: { label: 'Running', color: 'var(--chart-pass)' } }
-const CPU: ChartConfig = { cpu: { label: 'CPU busy', color: 'var(--chart-load)' } }
+const CPU: ChartConfig = { total: { label: 'Whole computer', color: 'var(--chart-load)' } }
 const MARGIN = { top: 2, right: 0, bottom: 0, left: 0 }
 /* Room for the top tick's text above the plot and the last time's below it, so no axis is clipped. */
 const AXES_MARGIN = { top: 6, right: 4, bottom: 0, left: 0 }
 
 /**
  * `width`: the tiles' row, when the tests say it; else measured. `onOpen`: pressing a chart opens the
- * setting it is about — the CPU chart the CPU limit, the Waiting chart Runs at once.
+ * setting it is about — the Whole computer chart the share kept free, the Waiting chart Runs at once.
  */
-export function Glance({ runs, machine, now, width, onOpen }: { runs: readonly RunView[]; machine: Machine; now: number; width?: number; onOpen?: (key: string) => void }) {
+export function Glance({ runs, machine, points = [], now, width, onOpen }: { runs: readonly RunView[]; machine: Machine; points?: readonly Point[]; now: number; width?: number; onOpen?: (key: string) => void }) {
   const row = useRef<HTMLDivElement>(null)
   const measured = useBox(row)
   const layout = tileLayout(width ?? measured?.width ?? null)
   const queue = queueNow(runs, machine)
   const over = queueOver(runs, now)
-  const samples = cpuSamples(machine.samples ?? [])
-  const held = holding(machine, queue.running)
+  const last = points.at(-1) ?? null
+  const rows = coreRows(points)
+  const held = holding(machine, last, runs)
   const top = niceTop(Math.max(1, ...over.map((one) => Math.max(one.waiting, one.running))))
   return (
     /* No cards: the grid's 1 px gap shows the border colour between tiles, which stand on the page's own background. */
@@ -47,36 +49,52 @@ export function Glance({ runs, machine, now, width, onOpen }: { runs: readonly R
       <Tile layout={layout} title="Waiting" label="Runs waiting in the queue" value={queue.waiting ? `${queue.waiting} waiting` : 'none waiting'} sub={`${queue.running}/${queue.most} running`} testId="tile-queue">
         <Plot said={queueSaid(queue)} count={over.length} kind="line" height={layout.plot} tip={(i) => queueTip(over[i]!, queue.most)} testId="tile-queue" hint={onOpen ? CHART_HINTS.queue : undefined} onOpen={onOpen ? () => onOpen(MOST_KEY) : undefined}>
           {(active) => (
-            <AreaPlot data={over} dataKey="waiting" also="running" config={QUEUE} axes={layout.axes} active={active} top={top} limit={null} step format={(v) => String(v)} />
+            <AreaPlot data={over} dataKey="waiting" also="running" config={QUEUE} axes={layout.axes} active={active} top={top} step format={(v) => String(v)} />
           )}
         </Plot>
       </Tile>
       <Tile
         layout={layout}
-        title="CPU"
-        value={cpuAgainst(machine)}
-        sub={held ? 'holding new runs' : `load ${loadText(machine.load)}`}
+        title="Whole computer"
+        label="Whole computer CPU"
+        value={wholeSaid(last)}
+        sub={held ?? (last ? `${coresLine(last)} · ${WINDOW_SAID}` : `measured ${WINDOW_SAID}`)}
         subTone={held ? 'text-destructive' : undefined}
         testId="tile-load"
       >
-        <Plot said={strainSaid(machine, machine.samples ?? [], queue.running)} count={samples.length > 1 ? samples.length : 0} kind="line" height={layout.plot} tip={(i) => cpuTip(samples[i]!, machine)} testId="tile-load" hint={onOpen ? CHART_HINTS.cpu : undefined} onOpen={onOpen ? () => onOpen(IDLE_KEY) : undefined}>
-          {(active) =>
-            samples.length > 1 ? (
-              <AreaPlot
-                data={samples}
-                dataKey="cpu"
-                config={CPU}
-                axes={layout.axes}
-                active={active}
-                top={100}
-                limit={100 - machine.idleAbove}
-                format={(v) => `${v}%`}
-              />
-            ) : null
-          }
+        <Plot said={computerSaid(machine, points, held)} count={rows.length > 1 ? rows.length : 0} kind="line" height={layout.plot} tip={(i) => cpuTip(points[i]!)} testId="tile-load" hint={onOpen ? CHART_HINTS.cpu : undefined} onOpen={onOpen ? () => onOpen(IDLE_KEY) : undefined}>
+          {(active) => (rows.length > 1 ? <CoresPlot rows={rows} cores={last?.cores.length ?? 0} axes={layout.axes} active={active} kept={machine.idleAbove} /> : null)}
         </Plot>
       </Tile>
     </div>
+  )
+}
+
+/**
+ * Every core as its own band, each its busy share of the WHOLE computer, stacked so the top is the total,
+ * which is drawn as a line over them. The bands are one colour in two shades, a hairline of the page's
+ * background between them: a core is told apart by its place, and named in the tooltip and the sentence,
+ * never by colour alone. The dashed line is where the share kept free for the person begins.
+ */
+function CoresPlot({ rows, cores, axes, active, kept }: { rows: readonly CoreRow[]; cores: number; axes: boolean; active: number | null; kept: number }) {
+  const first = rows[0]?.at ?? 0
+  const last = rows.at(-1)?.at ?? 0
+  const on = active === null ? null : rows[active]
+  return (
+    <ChartContainer config={CPU} className="aspect-auto size-full" data-cores={cores}>
+      <AreaChart data={rows as CoreRow[]} margin={axes ? AXES_MARGIN : MARGIN} accessibilityLayer={false}>
+        {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
+        <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, 100]} ticks={[0, 100]} tickFormatter={(v: number) => `${v}%`} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} />
+        <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
+        {Array.from({ length: cores }, (_, i) => (
+          <Area key={i} dataKey={`c${i}`} stackId="cores" type="monotone" stroke="var(--background)" strokeWidth={0.5} fill="var(--color-total)" fillOpacity={i % 2 ? 0.18 : 0.32} isAnimationActive={false} />
+        ))}
+        <Line dataKey="total" type="monotone" stroke="var(--color-total)" strokeWidth={2} dot={false} isAnimationActive={false} />
+        <ReferenceLine y={100 - kept} stroke="var(--muted-foreground)" strokeDasharray="3 3" />
+        {on ? <ReferenceLine x={on.at} stroke="var(--muted-foreground)" strokeDasharray="2 2" /> : null}
+        {on ? <ReferenceDot x={on.at} y={on.total} r={3} fill="var(--color-total)" stroke="var(--background)" /> : null}
+      </AreaChart>
+    </ChartContainer>
   )
 }
 
@@ -97,7 +115,6 @@ function AreaPlot<T extends { at: number }>({
   axes,
   active,
   top,
-  limit,
   step = false,
   format,
 }: {
@@ -109,8 +126,6 @@ function AreaPlot<T extends { at: number }>({
   axes: boolean
   active: number | null
   top: number
-  /** The dashed line the value is held against: the CPU busy above which runs wait; none for the queue. */
-  limit: number | null
   step?: boolean
   format: (value: number) => string
 }) {
@@ -123,7 +138,6 @@ function AreaPlot<T extends { at: number }>({
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
         <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, top]} ticks={[0, top]} tickFormatter={format} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} allowDecimals={false} />
         <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
-        {limit === null ? null : <ReferenceLine y={limit} stroke="var(--muted-foreground)" strokeDasharray="3 3" ifOverflow="extendDomain" />}
         {on ? <ReferenceLine x={on.at} stroke="var(--muted-foreground)" strokeDasharray="2 2" /> : null}
         <Area dataKey={String(dataKey)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${dataKey})`} fill={`var(--color-${dataKey})`} fillOpacity={0.25} strokeWidth={2} isAnimationActive={false} />
         {also ? <Area dataKey={String(also)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${also})`} fill="none" strokeWidth={1.5} strokeDasharray="4 2" isAnimationActive={false} /> : null}

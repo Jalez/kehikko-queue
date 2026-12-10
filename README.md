@@ -13,9 +13,12 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   build or a task is published to other modules as `other`.
 
 - **When a run starts.** At most a few at once (Settings › Modules › Queue › *Runs at once*;
-  automatic is one per six cores, 2 on a 12-core Mac). No new run starts while less of the CPU is idle
-  than *Start new runs while CPU idle is at least* (automatic: 30%, over the last few seconds), or while
-  macOS reports critical memory pressure; at a memory-pressure warning, only half of Runs at once start.
+  automatic is one per six cores, 2 on a 12-core Mac). A run starts only while enough cores are free for
+  it: two cores' worth for tests, builds, pushes and e2e tests, one for a typecheck, a task or a review,
+  on top of the share of the computer kept free for you (*Keep free for you*, automatic: 15%). macOS
+  cannot pin work to a core, so this is cores' worth of idle time across all cores, measured from
+  `os.cpus()` between two looks a few seconds apart. Nothing new starts while macOS reports critical
+  memory pressure; at a memory-pressure warning, only half of Runs at once start.
   The 1-minute load average is shown but decides nothing: on macOS it counts threads waiting on the
   disk, and stood far above the cores while the CPU was mostly idle. A run that has waited *Start
   anyway after* (10 minutes) starts as soon as a slot is free, oldest first, so nothing waits forever.
@@ -23,8 +26,9 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   and cancel any run, on the page.
 - **At a glance.** The top of the page is two tiles, each a number in words and a small live chart:
   Waiting (how many runs are in line right now, with the running as a second, dashed line; the last
-  30 minutes) and CPU (how busy the CPU is against the limit above which new runs wait, the load beside
-  it as a number; the last 5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
+  30 minutes) and Whole computer (every core as its own band, each its share of the whole computer, stacked
+  to the total; "4.6 of 12 cores busy"; the dashed line where the share kept free for you begins; why the
+  next run waits, "1 core free, needs 2"; measured every 2 s while the page is open; the last 5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
 - **More as the container grows.** Narrow or short, one line per run, which opens its drawer (details,
   output, cancel). With room, each run's row with its kind, the jump into where it came from, its
   buttons and its output; roomier still, the session and epic it came from, the change or issue it is
