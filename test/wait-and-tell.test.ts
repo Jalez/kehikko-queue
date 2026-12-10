@@ -240,8 +240,11 @@ describe('queue_wait, streamed: progress, and the watch ends with the caller (#2
     expect(body.id).toBe(8)
     expect(body.result.content[0]!.text).toContain('failed, exit 2')
   })
-  test('another tool goes on to the doors', async () => {
-    expect(await post({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'queue_status', arguments: {} } }, 'application/json')).toBeUndefined()
+  test('another tool is answered here too, since its body was read here (test/mcp-door.test.ts)', async () => {
+    const got = (await post({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'queue_status', arguments: {} } }, 'application/json'))!
+    const body = (await got.json()) as { id: number; result: { content: { text: string }[] } }
+    expect(body.id).toBe(9)
+    expect(body.result.content[0]!.text).toContain('This computer')
   })
   test('a caller that goes away ends the wait and the watch, so the end is told as a notice', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'sleep 0.6']))
