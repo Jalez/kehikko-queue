@@ -1,5 +1,5 @@
 import { heldBy, IDLE_DEFAULT, type Busy } from './busy.ts'
-import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
+import { coresFor, KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
 
 /**
  * When a queued run starts. Pure: the queue hands in what is waiting, what is running, how busy the
@@ -8,9 +8,10 @@ import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
  *  - At most `most` heavy runs at once, and of each limited kind at most its own limit
  *    (`perKind`: one typecheck, one e2e, two test suites…), machine-wide. A run whose kind is full
  *    waits; the next one in line whose kind has room starts instead.
- *  - No new run while the CPU is less than `idleAbove` percent idle, or memory pressure is critical;
- *    at memory pressure `warn`, no more than half of `most` (`heldBy`). The machine is busy with
- *    something, often runs that are not in this queue. The load average decides nothing: on macOS it
+ *  - No new run while fewer cores' worth are free than it needs (`coresFor` its kind; free is idle less
+ *    the `idleAbove` percent the person keeps), or memory pressure is critical; at memory pressure
+ *    `warn`, no more than half of `most` (`heldBy`). The machine is busy with something, often runs
+ *    that are not in this queue. The first in line decides: a small run never jumps a big one. The load average decides nothing: on macOS it
  *    counts threads waiting on the disk, and stood far above the cores while the CPU was mostly idle.
  *  - But never forever: a run that has waited `waitMs` starts when a slot is free, however busy.
  *    The oldest such run goes first.
@@ -21,7 +22,7 @@ import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
 export interface Capacity {
   /** How many runs at once. */
   most: number
-  /** The percent of CPU idle below which nothing new starts (until a run has waited `waitMs`). */
+  /** The percent of the computer kept free for the person: a run starts while its own cores are free on top of it (until it has waited `waitMs`). */
   idleAbove: number
   /** How long a run waits for the machine to ease before it starts anyway, in ms. */
   waitMs: number
@@ -105,7 +106,7 @@ export function decide(waiting: readonly Waiting[], running: number | readonly R
   if (runs.length >= capacity.most) return { start: null, why: `${runs.length} running, and ${capacity.most} at once is the most.` }
   const queue = ordered(waiting).filter((one) => !full(one, runs, capacity))
   if (!queue.length) return { start: null, why: 'Every waiting run\'s kind is running as many at once as it may.' }
-  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most)
+  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most, coresFor(queue[0]!.kind))
   if (held === null) return { start: queue[0]!.id, overdue: false }
   const overdue = queue.filter((one) => now - one.queuedAt >= capacity.waitMs).sort((a, b) => a.queuedAt - b.queuedAt || a.rank - b.rank)
   if (overdue.length) return { start: overdue[0]!.id, overdue: true }
@@ -136,7 +137,7 @@ export function waitingSaid(id: string, waiting: readonly Waiting[], running: nu
     const words = KIND_WORDS[room.limit as Kind]
     return `${ahead}: waiting for the ${room.now === 1 ? `${words} run` : `${room.now} ${words} runs`} running to finish (${room.most} ${words} at once).`
   }
-  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most)
+  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most, coresFor(me.kind))
   if (held !== null) {
     const anyway = Math.max(0, me.queuedAt + capacity.waitMs - now)
     return `${ahead}: held: ${held}; starts when it eases, or in ${minutes(anyway)} anyway.`

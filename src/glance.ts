@@ -1,7 +1,7 @@
-import { kindSaid } from '../queue/kinds.ts'
-import { busySaid, cpuBusy, heldBy, idleLimitSaid } from '../queue/busy.ts'
+import { coresFor, kindSaid } from '../queue/kinds.ts'
+import { coresBusy, coresKept, coresSaid, cpuBusy, heldBy, idleLimitSaid, SAMPLE_MS, type Point } from '../queue/busy.ts'
 import type { RunView } from '../queue/queue.ts'
-import type { Machine, Sample } from './wire/api.ts'
+import type { Machine } from './wire/api.ts'
 
 /**
  * What the page shows at a glance, and how much more it shows as its container grows. Pure: the
@@ -10,7 +10,7 @@ import type { Machine, Sample } from './wire/api.ts'
  * The container is the person's: a frame on a canvas is resized by them, not by the window, so the
  * page measures its own box (`useBox`) and picks a level from it:
  *
- * - `glance`  — under 240 px tall: the queue, the strain and the recent results, nothing else.
+ * - `glance`  — under 240 px tall: the queue, the whole computer and the recent results, nothing else.
  * - `list`    — under 380 px wide or under 400 px tall: those, and one line per run (opens its drawer).
  * - `rows`    — each run's row with its kind, the jump into where it came from, its buttons and output.
  * - `full`    — 560 × 560 and more: each row says where it came from, how long it waited and ran, and
@@ -84,30 +84,79 @@ export function queueSaid(now: QueueNow): string {
   return `${now.waiting ? `${now.waiting} waiting` : 'none waiting'}, ${now.running} of ${now.most} running.`
 }
 
-/* ---- the strain ---- */
+/* ---- the whole computer ---- */
 
-type Strained = Pick<Machine, 'load' | 'idle' | 'pressure' | 'idleAbove' | 'most'>
+/*
+ * The CPU as the queue decides by it: the whole computer, every core, from the one sampler's points
+ * (`queue/sample.ts`), pushed to the page. Every number is a percent of the WHOLE computer (all cores =
+ * 100%), so a core's band is at most 100 / cores tall and the bands stack up to the total.
+ */
 
-/** What holds new runs back now (`heldBy`: CPU, memory pressure), in a few words, or null: nothing new starts until a run has waited its longest. */
-export const holding = (machine: Strained, running = 0): string | null => heldBy(machine, machine.idleAbove, running, machine.most)
+type Limits = Pick<Machine, 'idleAbove' | 'most'>
 
-/** The samples whose CPU was read. */
-export const cpuSamples = (samples: readonly Sample[]): Array<Sample & { cpu: number }> => samples.filter((one): one is Sample & { cpu: number } => typeof one.cpu === 'number')
+/** The window each point measures, in words: "every 2 s". */
+export const WINDOW_SAID = `every ${SAMPLE_MS / 1000} s`
 
-export function strainSaid(machine: Strained, samples: readonly Sample[], running = 0): string {
-  const held = holding(machine, running)
-  const now = `${busySaid(machine)}. ${idleLimitSaid(machine.idleAbove)}${held ? `; new runs are held: ${held}` : ''}`
-  const cpu = cpuSamples(samples).map((one) => one.cpu)
-  if (cpu.length < 2) return `${now}.`
-  const minutes = Math.max(1, Math.round((samples.at(-1)!.at - samples[0]!.at) / 60_000))
-  return `${now}. Over the last ${minutes} min the CPU went from ${Math.min(...cpu)}% to ${Math.max(...cpu)}% busy.`
+/** The first run in line, which decides what starts next (`decide`); null when none waits. */
+const firstWaiting = (runs: readonly RunView[]): RunView | null =>
+  runs.filter((run) => run.state === 'queued').sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))[0] ?? null
+
+/**
+ * Why the first run in line waits for the machine now ("1 core free, needs 2", "memory pressure
+ * critical"), or null: nothing waits, nothing holds it, or the CPU is not read yet.
+ */
+export function holding(machine: Limits, now: Point | null, runs: readonly RunView[]): string | null {
+  const first = firstWaiting(runs)
+  if (!first || !now) return null
+  const running = runs.filter((run) => run.state === 'running').length
+  return heldBy(now, machine.idleAbove, running, machine.most, coresFor(first.kind))
 }
 
-/** The CPU tile's number and the footer meter's text: "38% / 70%", how busy the CPU is against its limit. */
-export const cpuAgainst = (machine: Pick<Machine, 'idle' | 'idleAbove'>): string => `${machine.idle === null ? '–' : `${cpuBusy(machine.idle)}%`} / ${Math.round(100 - machine.idleAbove)}%`
+/** How many cores' worth were busy: "4.6 of 12 cores busy". */
+export const coresLine = (point: Point): string => `${coresBusy(point.idle, point.cores.length)} of ${coresSaid(point.cores.length)} busy`
+
+/** The tile's number: the whole computer's busy share, "38%"; "–" before the first point. */
+export const wholeSaid = (now: Point | null): string => (now ? `${cpuBusy(now.idle)}%` : '–')
+
+/** The busiest core of a point: its number (from 1) and how busy it was, of that core. */
+export function busiest(point: Point): { core: number; busy: number } {
+  let at = 0
+  point.cores.forEach((busy, i) => {
+    if (busy > point.cores[at]!) at = i
+  })
+  return { core: at + 1, busy: point.cores[at] ?? 0 }
+}
+
+/** One row of the chart: each core's busy share of the whole computer (`c0`, `c1`…, to a hundredth), and the total. */
+export type CoreRow = { at: number; total: number } & Record<`c${number}`, number>
+
+export function coreRows(points: readonly Point[]): CoreRow[] {
+  return points.map((point) => {
+    const row = { at: point.at, total: cpuBusy(point.idle) } as CoreRow
+    const count = point.cores.length
+    point.cores.forEach((busy, i) => {
+      row[`c${i}`] = Math.round((busy / count) * 100) / 100
+    })
+    return row
+  })
+}
+
+/** The chart's sentence, which is also its label: what it shows, now, the rule, what holds, and the range. */
+export function computerSaid(machine: Limits, points: readonly Point[], held: string | null): string {
+  const now = points.at(-1)
+  if (!now) return `Whole computer: not read yet. ${idleLimitSaid(machine.idleAbove)}.`
+  const top = busiest(now)
+  const head = `Whole computer: ${cpuBusy(now.idle)}% busy, ${coresLine(now)}, measured ${WINDOW_SAID} while this page is open. Busiest core: ${top.core} at ${top.busy}%.`
+  const rule = `${idleLimitSaid(machine.idleAbove)} (${coresKept(machine.idleAbove, now.cores.length)} of ${coresSaid(now.cores.length)}).`
+  const why = held ? ` The next run waits: ${held}.` : ''
+  if (points.length < 2) return `${head} ${rule}${why}`
+  const busy = points.map((one) => cpuBusy(one.idle))
+  const minutes = Math.max(1, Math.round((now.at - points[0]!.at) / 60_000))
+  return `${head} ${rule}${why} Over the last ${minutes} min it went from ${Math.min(...busy)}% to ${Math.max(...busy)}% busy.`
+}
 
 /** What pressing a chart says it does, as its tooltip's last line and its label's end. */
-export const CHART_HINTS = { cpu: 'Change the CPU limit…', queue: 'Change runs at once…' } as const
+export const CHART_HINTS = { cpu: 'Change what is kept free…', queue: 'Change runs at once…' } as const
 
 /** The queue's footer text and its tile's words: "2 waiting · 1 running". */
 export const queueLine = (now: Pick<QueueNow, 'running' | 'waiting'>): string => `${now.waiting ? `${now.waiting} waiting` : 'none waiting'} · ${now.running} running`
@@ -282,9 +331,10 @@ export function queueTip(point: QueuePoint, most: number): Tip {
   }
 }
 
-export function cpuTip(point: Sample & { cpu: number }, machine: Pick<Machine, 'idleAbove'>): Tip {
-  const limit = Math.round(100 - machine.idleAbove)
-  return { value: `CPU ${point.cpu}% busy`, detail: point.cpu > limit ? 'Holding new runs' : `Paused above ${limit}%`, note: `${clock(point.at)} · load ${Math.round(point.load * 10) / 10}` }
+/** A point of the chart: the whole computer and its cores, the busiest core, when and over how long. */
+export function cpuTip(point: Point): Tip {
+  const top = busiest(point)
+  return { value: `${cpuBusy(point.idle)}% · ${coresBusy(point.idle, point.cores.length)} of ${point.cores.length} cores`, detail: `Busiest core ${top.core}: ${top.busy}%`, note: `${clock(point.at)} · over ${Math.round(point.span / 100) / 10} s` }
 }
 
 

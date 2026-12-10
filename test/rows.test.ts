@@ -7,6 +7,7 @@ import { rowsAdvice } from 'kehikot-module-protocol'
 import { footerItems, type FooterState } from '../src/footer.ts'
 import { headerItems } from '../src/header.ts'
 import { aRun } from './inbox.test.ts'
+import { aPoint } from './streams.ts'
 
 /**
  * `kehikot.rows.json` (protocol 2.70.0) is what `bun run check:rows` reads: the header and footer the
@@ -16,11 +17,12 @@ import { aRun } from './inbox.test.ts'
  */
 const FILE = join(import.meta.dir, '..', 'kehikot.rows.json')
 
-const machine = { cores: 12, load: 14.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
+const machine = { cores: 12, most: 2, idleAbove: 30, waitMinutes: 10 }
+const waiting = aRun({ id: 'w1', state: 'queued', startedAt: null, finishedAt: null, exit: null, position: 1 })
 
 const STATES: Array<{ name: string; footer: FooterState }> = [
   { name: 'reading the queue', footer: { runs: [], machine: null, trouble: null } },
-  { name: 'nothing queued', footer: { runs: [], machine, trouble: null } },
+  { name: 'nothing queued', footer: { runs: [], machine, points: [aPoint(62)], trouble: null } },
   {
     name: 'busy: running, waiting, results, a leased dev server',
     footer: {
@@ -31,12 +33,13 @@ const STATES: Array<{ name: string; footer: FooterState }> = [
         aRun({ id: 'p1', state: 'passed', exit: 0 }),
       ],
       machine: { ...machine, leasesMost: 3 },
+      points: [aPoint(62)],
       trouble: null,
       leases: [{ id: 'l1', label: 'app: bun run dev', argv: ['bun', 'run', 'dev'], cwd: '/p', project: null, port: 5281, asker: { via: 'cli', said: 'a shell, in /p', token: null, conversation: null }, sessionPid: null, startedAt: 0, until: 1, pid: 1, state: 'running', endedAt: null, why: null, exit: null }],
     },
   },
-  { name: 'held: the CPU busier than the limit', footer: { runs: [], machine: { ...machine, idle: 12 }, trouble: null } },
-  { name: 'held: memory pressure critical', footer: { runs: [], machine: { ...machine, pressure: 'critical' as const }, trouble: null } },
+  { name: 'held: too few free cores for the next run', footer: { runs: [waiting], machine, points: [aPoint(12)], trouble: null } },
+  { name: 'held: memory pressure critical', footer: { runs: [waiting], machine, points: [aPoint(62, { pressure: 'critical' })], trouble: null } },
   { name: 'the queue did not answer', footer: { runs: [], machine: null, trouble: 'The queue did not answer.' } },
 ]
 

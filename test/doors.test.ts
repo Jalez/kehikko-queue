@@ -5,8 +5,7 @@ import { join } from 'node:path'
 
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
-import { ASK, SEEN_GONE, STRAIN, TICKET, answer, mcp, mcpAsker, overview, toldOf, tools } from '../doors.ts'
-import { Strain } from '../queue/strain.ts'
+import { ASK, SEEN_GONE, TICKET, answer, mcp, mcpAsker, overview, queuePushes, tools } from '../doors.ts'
 import { cliDoor, TOKEN_HEADER } from '../queue/cli-door.ts'
 import { Queue } from '../queue/queue.ts'
 import { addressSaid, askedSaid } from '../queue/who.ts'
@@ -178,22 +177,23 @@ describe('results and the MCP door', () => {
   })
 })
 
-describe('the strain on the machine', () => {
-  test('the queue\'s look at the machine samples it, and the page reads the samples with the runs', () => {
-    toldOf(() => q, () => ({ load: 2.345, idle: 62, pressure: 'normal' })).ticked()
+describe('what the queue stream pushes', () => {
+  test('the page reads the limits with the runs; how busy the machine is comes as points, never as a change of the queue', () => {
     const { machine } = overview(q)
-    expect(machine.samples.at(-1)).toMatchObject({ load: 2.35, cpu: 38, at: expect.any(Number) })
-    expect(machine.samples).toEqual(STRAIN.list())
+    expect(Object.keys(machine).sort()).toEqual(['cores', 'idleAbove', 'leasesMost', 'most', 'perKind', 'waitMinutes'])
   })
-  test('a queue told without a reading of the machine samples nothing', () => {
-    const before = STRAIN.list().length
-    toldOf(() => q).ticked()
-    expect(STRAIN.list().length).toBe(before)
-  })
-  test('keeps the last few minutes only, and no load that is not a number', () => {
-    const strain = new Strain(3)
-    for (const [at, load] of [[1, 1], [2, Number.NaN], [3, 2], [4, 3], [5, 4]] as const) strain.add(at, { load, idle: at === 5 ? null : 90, pressure: null })
-    expect(strain.list()).toEqual([{ at: 3, load: 2, cpu: 10 }, { at: 4, load: 3, cpu: 10 }, { at: 5, load: 4, cpu: null }])
+  test('a stream opens with the whole queue and the points; then only what changed, and nothing when nothing did', async () => {
+    const pushes = queuePushes(() => q)
+    const first = pushes.initial() as { feed: { full: boolean; token: number; runs: unknown[] }; points: unknown[] }
+    expect(first.feed.full).toBe(true)
+    expect(Array.isArray(first.points)).toBe(true)
+    expect(pushes.runs()).toBeNull()
+    q.enqueue({ argv: ['true'], cwd: tmpdir(), env: {}, kind: 'verify', label: 'pushed', refs: [], epic: null, project: null, asker: { via: 'cli', said: 'a test', token: null, conversation: null } })
+    const next = pushes.runs() as { feed: { full: boolean; token: number; runs: Array<{ label: string }> } }
+    expect(next.feed.full).toBe(false)
+    expect(next.feed.token).toBeGreaterThan(first.feed.token)
+    expect(next.feed.runs.map((run) => run.label)).toContain('pushed')
+    expect(pushes.runs()).toBeNull()
   })
 })
 

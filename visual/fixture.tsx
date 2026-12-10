@@ -1,0 +1,112 @@
+import { createRoot } from 'react-dom/client'
+
+import './fixture.css'
+
+import type { Point } from '../queue/busy.ts'
+import type { RunView } from '../queue/queue.ts'
+import { Screen } from '../src/app.tsx'
+import type { Api, Machine, Overview } from '../src/wire/api.ts'
+import type { Host } from '../src/wire/use-kehikot.ts'
+
+/*
+ * The page `shoot.mjs` photographs: Queue's own page, as wide as the window (which is how a container holds
+ * it), from made-up figures pushed the way its stream pushes them — no Kehikot, no server, no process of
+ * this computer. Query:
+ *   ?case=held    a 12-core computer 86% busy, one run waiting for cores ("1 core free, needs 2"), one running.
+ *   ?case=calm    the same computer 30% busy, nothing waiting.
+ *   ?theme=dark   the `dark` class on <html>, set before the first draw, as the host sets it.
+ */
+
+const params = new URLSearchParams(location.search)
+const dark = params.get('theme') === 'dark'
+document.documentElement.classList.toggle('dark', dark)
+document.documentElement.classList.toggle('light', !dark)
+const held = params.get('case') !== 'calm'
+
+const NOW = Date.UTC(2026, 11, 9, 12)
+const CORES = 12
+
+/** Five minutes of looks every 2 s: a wave on the cores, busier towards now when a run is held. */
+const points: Point[] = Array.from({ length: 150 }, (_, i) => {
+  const at = NOW - (149 - i) * 2_000
+  const base = held ? 45 + i * 0.28 : 22 + 8 * Math.sin(i / 9)
+  const cores = Array.from({ length: CORES }, (_, c) => Math.round(Math.min(100, Math.max(2, base + 30 * Math.sin(i / 7 + c) - c * 2))))
+  const busy = cores.reduce((sum, one) => sum + one, 0) / CORES
+  return { at, span: 2_000, load: held ? 14.2 : 3.1, idle: Math.round((100 - busy) * 10) / 10, pressure: 'normal', cores }
+})
+
+const machine: Machine = { cores: CORES, most: 2, idleAbove: 15, waitMinutes: 10, perKind: { e2e: 1, typecheck: 1, verify: 2, build: 1, task: 2 }, leasesMost: 3 }
+
+const run = (over: Partial<RunView>): RunView => ({
+  id: 'r1',
+  label: 'bun test',
+  kind: 'verify',
+  argv: ['bun', 'test'],
+  cwd: '/Users/me/Projects/app',
+  project: '/Users/me/Projects/app',
+  epic: null,
+  refs: [],
+  state: 'running',
+  queuedAt: NOW - 6 * 60_000,
+  startedAt: NOW - 5 * 60_000,
+  finishedAt: null,
+  exit: null,
+  why: null,
+  overdue: false,
+  pri: 1,
+  rank: 1,
+  pid: null,
+  origin: null,
+  idleSince: null,
+  position: null,
+  waiting: null,
+  asker: { via: 'cli', said: 'a shell, in /Users/me/Projects/app', token: null, conversation: null, agent: 'Claude Code', session: '9186314e0000' },
+  ...over,
+})
+
+const runs: RunView[] = held
+  ? [
+      run({ id: 'w1', label: 'bun run e2e', kind: 'e2e', state: 'queued', startedAt: null, position: 1, waiting: 'Next: held: 1 core free, needs 2; starts when it eases, or in 7 minutes anyway.' }),
+      run({ id: 'u1' }),
+      run({ id: 'p1', label: 'tsc --noEmit', kind: 'typecheck', state: 'passed', exit: 0, finishedAt: NOW - 9 * 60_000, startedAt: NOW - 10 * 60_000, queuedAt: NOW - 10 * 60_000 }),
+    ]
+  : [run({ id: 'p1', label: 'tsc --noEmit', kind: 'typecheck', state: 'passed', exit: 0, finishedAt: NOW - 9 * 60_000, startedAt: NOW - 10 * 60_000, queuedAt: NOW - 10 * 60_000 })]
+
+const overview: Overview = { runs, leases: [], machine }
+const api: Api = {
+  follow: (on) => {
+    on.overview(overview)
+    on.points(points)
+    return () => {}
+  },
+  runs: async () => overview,
+  output: async () => ({ text: '', next: 0, size: 0 }),
+  outputChanges: () => () => {},
+  cancel: async () => overview,
+  move: async () => overview,
+  release: async () => overview,
+}
+
+const host = {
+  where: 'hosted',
+  project: 'app',
+  projectPath: '/Users/me/Projects/app',
+  projectId: null,
+  epic: 'queue',
+  parts: [],
+  theme: dark ? 'dark' : 'light',
+  header: () => {},
+  activity: () => {},
+  request: async () => ({}),
+  picked: [],
+} as unknown as Host
+
+function Page() {
+  return (
+    <div data-shot={held ? 'held' : 'calm'}>
+      <Screen host={host} api={api} now={() => NOW} />
+    </div>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<Page />)

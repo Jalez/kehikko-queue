@@ -1,64 +1,33 @@
 import { execFile } from 'node:child_process'
 import { cpus, loadavg } from 'node:os'
 
-import { pressureOf, type Busy, type Pressure } from './busy.ts'
+import { KEPT_MS, measure, pressureOf, SAMPLE_MS, type Busy, type CoreTimes, type Point, type Pressure } from './busy.ts'
+
+export { KEPT_MS, SAMPLE_MS }
 
 /**
- * Reading how busy this computer is (`busy.ts`), cheaply and without ever waiting on it.
+ * Reading how busy this computer is (`busy.ts`), cheaply and without ever waiting on it: ONE sampler for
+ * the process, which the queue's start decision and the page's CPU chart both read.
  *
- * CPU: `os.cpus()` gives each core's times since boot; the idle share is the idle time over the total
- * between two looks. Each look keeps a snapshot; the answer is against the newest snapshot at least
- * `CPU_MIN_MS` old within the last `CPU_WINDOW_MS`, so it says the last few seconds, not since boot.
+ * CPU: `os.cpus()` gives each core's times since boot (no process is spawned); `measure` turns two looks
+ * into each core's busy share and the whole computer's idle share over the time between them. A look is
+ * made when somebody asks (`now`): the queue's own look at the machine (every 5 s, for its decision) and,
+ * only while a page shows the chart, the page's sampler (`SAMPLE_MS`, `doors.ts`). Asked again within
+ * `BUSY_FRESH_MS`, it answers the same look, so every sentence of one moment says the same. Each look is
+ * one point of the chart, kept in memory for `KEPT_MS` and handed to whoever listens (the page's stream).
  *
  * Memory pressure: `sysctl -n kern.memorystatus_vm_pressure_level`, macOS only, run in the background at
  * most once per `PRESSURE_MS`; a look answers the last level read and never waits for the next.
  */
 
-/** The shortest span the CPU's idle share is worked out over. */
-export const CPU_MIN_MS = 2_000
-/** How long a snapshot is kept. */
-export const CPU_WINDOW_MS = 15_000
+/** How long one look is answered again; also the shortest window a look measures over. */
+export const BUSY_FRESH_MS = 1_000
 /** How often memory pressure is read again, at most. */
 export const PRESSURE_MS = 5_000
 
-export interface CpuTimes {
-  idle: number
-  total: number
-}
-
-/** All cores' idle and total time, summed. */
-export function cpuTimes(list: ReturnType<typeof cpus> = cpus()): CpuTimes {
-  let idle = 0
-  let total = 0
-  for (const one of list) {
-    const t = one.times
-    idle += t.idle
-    total += t.user + t.nice + t.sys + t.idle + t.irq
-  }
-  return { idle, total }
-}
-
-/** The CPU's idle share over the last few seconds, from snapshots taken at each look. */
-export class CpuIdle {
-  readonly #snaps: Array<CpuTimes & { at: number }> = []
-  constructor(
-    private readonly read: () => CpuTimes = cpuTimes,
-    private readonly clock: () => number = Date.now,
-  ) {}
-
-  /** The percent idle, whole, 0–100, or null when there is no snapshot old enough yet. */
-  idle(): number | null {
-    const now = this.clock()
-    const times = this.read()
-    while (this.#snaps.length && now - this.#snaps[0]!.at > CPU_WINDOW_MS) this.#snaps.shift()
-    let base: (CpuTimes & { at: number }) | undefined
-    for (const one of this.#snaps) if (now - one.at >= CPU_MIN_MS) base = one
-    if (!this.#snaps.length || now - this.#snaps.at(-1)!.at >= 1_000) this.#snaps.push({ ...times, at: now })
-    if (!base) return null
-    const total = times.total - base.total
-    if (total <= 0) return null
-    return Math.round(Math.min(100, Math.max(0, ((times.idle - base.idle) / total) * 100)))
-  }
+/** Each core's idle and total time since boot, in `os.cpus()` order. */
+export function coreTimes(list: ReturnType<typeof cpus> = cpus()): CoreTimes[] {
+  return list.map(({ times: t }) => ({ idle: t.idle, total: t.user + t.nice + t.sys + t.idle + t.irq }))
 }
 
 /** Run `sysctl` for the pressure level; resolves the level, or null when it cannot be read. */
@@ -96,15 +65,47 @@ export class MemoryPressure {
   }
 }
 
-/** How long one reading of the machine is answered again: every waiting run's sentence and the page's read in one moment say the same. */
-export const BUSY_FRESH_MS = 1_000
+/** This computer's busyness: one sampler of `os.cpus()` and one pressure reader, looked at most once per `BUSY_FRESH_MS`. */
+export class Sampler {
+  #times: { at: number; times: CoreTimes[] } | null = null
+  #last: { at: number; busy: Busy } | null = null
+  readonly #points: Point[] = []
+  readonly #listeners = new Set<(point: Point) => void>()
 
-/** This computer's busyness now, from one CPU sampler and one pressure reader, read at most once per `BUSY_FRESH_MS`. */
-export function busyReader(cpu = new CpuIdle(), memory = new MemoryPressure(), load = () => loadavg()[0] ?? 0, clock: () => number = Date.now): () => Busy {
-  let last: { at: number; busy: Busy } | null = null
-  return () => {
-    const now = clock()
-    if (!last || now - last.at >= BUSY_FRESH_MS) last = { at: now, busy: { load: load(), idle: cpu.idle(), pressure: memory.level() } }
-    return { ...last.busy }
+  constructor(
+    private readonly read: () => CoreTimes[] = coreTimes,
+    private readonly memory: { level(): Pressure | null } = new MemoryPressure(),
+    private readonly load: () => number = () => loadavg()[0] ?? 0,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  /** How busy the machine is now: a new look, unless the last one is under `BUSY_FRESH_MS` old. */
+  now(): Busy {
+    const at = this.clock()
+    if (this.#last && at - this.#last.at < BUSY_FRESH_MS) return { ...this.#last.busy }
+    const times = this.read()
+    const before = this.#times
+    this.#times = { at, times }
+    const measured = before ? measure(before.times, times) : null
+    const busy: Busy = { load: this.load(), idle: measured?.idle ?? null, pressure: this.memory.level(), ...(measured ? { cores: measured.cores } : {}) }
+    this.#last = { at, busy }
+    if (measured && before) {
+      const point: Point = { ...busy, at, span: at - before.at, cores: measured.cores, idle: measured.idle }
+      this.#points.push(point)
+      while (this.#points.length && at - this.#points[0]!.at > KEPT_MS) this.#points.shift()
+      for (const listener of this.#listeners) listener(point)
+    }
+    return { ...busy }
+  }
+
+  /** The points of the last `KEPT_MS`, oldest first. */
+  points(): Point[] {
+    return this.#points.map((one) => ({ ...one }))
+  }
+
+  /** Be handed each new point. Returns the unlisten. */
+  listen(then: (point: Point) => void): () => void {
+    this.#listeners.add(then)
+    return () => this.#listeners.delete(then)
   }
 }

@@ -12,7 +12,7 @@ export const HELP = {
     {
       title: 'What it shows',
       points: [
-        'At the top, three tiles: the queue (running and waiting), the strain on the computer against the limit above which new runs wait, and the latest results. A short container shows only these.',
+        'At the top, two tiles: the queue (running and waiting), and the whole computer — every core and the total, as a share of all its cores, measured every 2 seconds while the page is open — with why the next run waits ("1 core free, needs 2"). A short container shows only these.',
         'Below, every run, grouped waiting, running and finished, with its kind: verify for tests, typecheck, e2e, build, task for other heavy work, push for a pre-push hook, review. A waiting run says who asked and its place in line.',
         'Dev servers that agents have leased, each with its port, who leased it and until when.',
         'With more room, each run’s output, the session and epic it came from, the change it is for, and how long it waited and ran.',
