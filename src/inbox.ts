@@ -1,4 +1,4 @@
-import { LIMITS, activityItemSchema, activityItemsSchema, type ActivityItem } from 'kehikot-module-protocol'
+import { LIMITS, activityItemSchema, activityItemsSchema, epicPartsOf, type ActivityItem } from 'kehikot-module-protocol'
 
 import { baseName, originOf } from '../queue/origin.ts'
 import { isTests } from '../queue/kinds.ts'
@@ -6,8 +6,8 @@ import type { RunView } from '../queue/queue.ts'
 
 /**
  * What Queue reports to the host's Inbox (`activity.set`): each run of the last day that came
- * from a project, filed under that project (`project`, protocol 1.8.0) and the place it was asked
- * from (epic and parts). Nothing here ever needs the person: a run that ended — passed, failed or
+ * from a project, filed under that project (`project`, protocol 1.8.0) and the space of the
+ * conversation that asked (`placeOf`). Nothing here ever needs the person: a run that ended — passed, failed or
  * cancelled — is a quiet `done`, a waiting or running one is `working`, and every item is `low`
  * priority. Whether it passed is in its label and on the page. The list is whole each time.
  *
@@ -32,13 +32,22 @@ export function whereItRan(run: Pick<RunView, 'cwd' | 'origin' | 'project' | 'ep
 }
 
 /**
- * Where the run's work belongs: its epic and the parts picked when it was asked for. Never the
+ * Where the run's work belongs: the asking conversation's own space (`space`, with the epic and the
+ * depth-2 part an older host reads, `epicPartsOf`), never the parts it had picked there — a run asked
+ * from P with A picked is P's, not A's (Jalez/kehikko#672). Only an origin with no space (an older host,
+ * a run asked from a folder or kept before) says its epic and parts as it was asked. Never the
  * kehikko it was asked from: Kehikot goes to an item's kehikko and lights the module only if it is on
  * it, and an agent's kehikko often has no Queue. Without one, Kehikot goes to a kehikko that has
  * Queue (the open one first), so opening the item can show the run.
  */
 function placeOf(run: RunView): ActivityItem['place'] | undefined {
   const origin = originOf(run)
+  const space = origin?.space
+  if (space?.length) {
+    const { parts } = epicPartsOf({ path: space.map((id) => ({ id })) })
+    const own = { epic: space[0]!, ...(parts.length ? { parts } : {}), space: [...space] }
+    if (takes(own)) return own
+  }
   const epic = origin?.epic ?? run.epic
   if (!epic) return undefined
   const full = {
