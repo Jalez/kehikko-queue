@@ -60,6 +60,18 @@ describe('the Inbox', () => {
     /* Not the kehikko it was asked from: that one may have no Queue, and opening the item has to show the run. */
     expect(item!.place).toEqual({ epic: 'auth', parts: ['login'] })
   })
+  test('the place is the asking conversation’s own space, never the parts it picked there (Jalez/kehikko#672)', () => {
+    const origin = { project: '/p', projectId: null, projectName: null, epic: 'auth', parts: ['login'], kehikko: null, kehikkoName: null, session: 's1', branch: null }
+    const placeOf = (over: Record<string, unknown>) => inboxItems([aRun({ origin: { ...origin, ...over } })], 4000)[0]!.place
+    /* Asked from P with A picked: P's. */
+    expect(placeOf({ space: ['auth'] })).toEqual({ epic: 'auth', space: ['auth'] })
+    expect(placeOf({ parts: ['login', 'store'], space: ['auth'] })).toEqual({ epic: 'auth', space: ['auth'] })
+    /* Asked from A: A's. */
+    expect(placeOf({ space: ['auth', 'login'] })).toEqual({ epic: 'auth', parts: ['login'], space: ['auth', 'login'] })
+    /* The same at any depth: P deeper with its child picked is P; that child, asked from, is its own. */
+    expect(placeOf({ parts: ['login'], space: ['auth', 'login'] })).toEqual({ epic: 'auth', parts: ['login'], space: ['auth', 'login'] })
+    expect(placeOf({ parts: ['login'], space: ['auth', 'login', 'form'] })).toEqual({ epic: 'auth', parts: ['login'], space: ['auth', 'login', 'form'] })
+  })
   test('a place the protocol would refuse falls back to the epic, never failing the list', () => {
     const origin = { project: '/p', projectId: null, projectName: null, epic: 'auth', parts: ['Not A Slug'], kehikko: null, kehikkoName: null, session: null, branch: null }
     expect(inboxItems([aRun({ origin })], 4000)[0]!.place).toEqual({ epic: 'auth' })

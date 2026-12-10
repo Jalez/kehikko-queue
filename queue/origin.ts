@@ -13,8 +13,14 @@ export interface Origin {
   projectId?: string | null
   projectName: string | null
   epic: string | null
-  /** Ids of the parts picked, as `context.parts` spells them. Empty: the whole epic. */
+  /** Ids of the parts picked, as `context.parts` spells them. Empty: the whole epic. Where the view goes back to, never where the run is. */
   parts: string[]
+  /**
+   * The asking conversation's own space by its ids, root first (`DoorPlace.space`): where the run's work is
+   * (Jalez/kehikko#672). Absent: the host did not say one (an older host, a run asked from a folder, or kept
+   * before 0.20.20).
+   */
+  space?: string[] | null
   /** The kehikko's key, and its name for the words. */
   kehikko: string | null
   kehikkoName: string | null

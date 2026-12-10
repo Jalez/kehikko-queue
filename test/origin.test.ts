@@ -65,6 +65,18 @@ describe('a run records where it came from', () => {
     expect(one!.origin).toEqual({ project, projectId: 'project-scratch-1', projectName: 'Scratch', epic: 'queue', parts: ['methods'], kehikko: 'k1', kehikkoName: 'Wide', session: 'abcdef123456', branch: 'feature-x' })
   })
 
+  test('an MCP call whose place says its space: that space is kept beside the parts it picked (Jalez/kehikko#672)', async () => {
+    const plain = host(project)
+    const spaced = (async (url: string | URL | Request) => {
+      if (!String(url).includes('/host/place')) return plain(url)
+      const { place } = (await (await plain(url)).json()) as { place: Record<string, unknown> }
+      return Response.json({ ok: true, place: { ...place, space: [{ id: 'queue', name: 'Queue' }] } })
+    }) as typeof fetch
+    ASK.options = { fetch: spaced, keepMs: 0 }
+    await run('queue_run', { command: ['true'], label: 'unit', cwd: project }, `kehikot-place=${PLACE}`)
+    expect(q.list()[0]!.origin).toMatchObject({ epic: 'queue', parts: ['methods'], space: ['queue'] })
+  })
+
   test('a CLI run inside a project: the project the host names, found from a subfolder, with the branch', async () => {
     ASK.options = { fetch: host(project), keepMs: 0 }
     const answer = await cli({ cwd: join(project, 'packages', 'a') })
