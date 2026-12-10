@@ -693,6 +693,12 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
     const line = guardedLine(parsed.argv)
     /* A question to the tool, or a line that asks to pass every guard, is not a dev server to lease. */
     if (line === null || escaped(line, env) || /(^|\s)(--version|-v|--help|-h)(\s|$)/.test(line)) return quietly(parsed.argv)
+    /* The same refusal as `run --guard`: a dev server's line is no place to sleep or poll either. */
+    const waits = refusalFor(parsed.argv)
+    if (waits) {
+      SAY(waits)
+      return 1
+    }
   }
   const { known, token } = addresses(env)
   const port = parsed.range ? Number(parsed.range.split('-')[0]) : 5280
