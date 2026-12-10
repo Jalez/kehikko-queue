@@ -200,7 +200,7 @@ export function SpaceRunsChart({ points, width }: { points: readonly SpaceRunsPo
   const top = niceTop(Math.max(1, last.limit, ...points.map((one) => Math.max(one.atWork, one.waiting))))
   return (
     <div ref={row} className="bg-border grid min-w-0 shrink-0 grid-cols-1 gap-px" data-testid="space-runs-chart" data-axes={layout.axes} data-compact={layout.compact}>
-      <Tile layout={layout} title="Over time" label="Space runs over time" value={`${last.atWork} of ${last.limit} at work`} sub={`${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
+      <Tile layout={layout} title="Over time" label="Space runs over time" value={`${last.atWork} of ${last.limit}`} sub={`at work · ${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
         <Plot said={spaceRunsChartSaid(points)} count={points.length} kind="line" height={layout.plot} tip={(i) => spaceRunsTip(points[i]!)} testId="tile-space-runs">
           {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step limit={last.limit} format={(v) => String(v)} />}
         </Plot>

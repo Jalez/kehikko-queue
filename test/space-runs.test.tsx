@@ -239,7 +239,7 @@ describe('the Space runs chart: points only from reads on news and the samplerâ€
     await settle(120)
     expect(reads(calls)).toBe(2)
     const chart = screen.getByTestId('space-runs-chart')
-    expect(within(chart).getByTestId('tile-space-runs-value').textContent).toBe('1 of 7 at work')
+    expect(within(chart).getByTestId('tile-space-runs-value').textContent).toBe('1 of 7')
     expect(within(chart).getByRole('img').getAttribute('aria-label')).toBe(spaceRunsChartSaid([at(1, 1, 100_000), at(1, 1, 110_000)]))
     /* The sampler looks (its own clock, already running for the CPU chart): one more point, no request. */
     act(() => played.point(aPoint(50, { at: 112_000 })))
@@ -261,6 +261,6 @@ describe('the Space runs chart: points only from reads on news and the samplerâ€
     view.rerender(draw(news('2026-12-10T10:01:00.000Z')))
     await settle(120)
     expect(screen.getByRole('region', { name: 'Space runs' }).querySelector('h2')!.textContent).toBe('Space runs (none now)')
-    expect(screen.getByTestId('tile-space-runs-value').textContent).toBe('0 of 7 at work')
+    expect(screen.getByTestId('tile-space-runs-value').textContent).toBe('0 of 7')
   })
 })
