@@ -24,6 +24,11 @@ describe('the work.queue service', () => {
     expect(queue.tool).toBe('queue_run')
   })
 
+  test('a dev server goes in a leased slot through the lease line: the CLI quoted, the label and the command where the consumer puts them', () => {
+    const queue = serviceDescriptor(WORK_QUEUE, workQueueFor('/Users/p/Library/Application Support/Kehikot/installed/x/bin/kehikot-queue'))!
+    expect(queue.lease).toBe("'/Users/p/Library/Application Support/Kehikot/installed/x/bin/kehikot-queue' lease dev --ttl 480 --label {label} -- sh -c {command}")
+  })
+
   test('what it wants queued: whole test suites at 50% for 15 s, typechecks and builds at 80% for 10 s, installs never', () => {
     const queue = serviceDescriptor(WORK_QUEUE, workQueueFor('/q/bin/kehikot-queue'))!
     expect(workWant(queue, 'test')).toEqual({ minCpu: 50, sustainedSeconds: 15, wholeSuiteOnly: true })
