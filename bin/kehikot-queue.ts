@@ -155,6 +155,58 @@ export function addresses(env: Env = process.env, platform: string = process.pla
   return { urls: [...new Set([...(registered ? [registered] : []), ...hostAddresses(env)])], registered, known: true, token }
 }
 
+/** A launch secret as a host writes one: 32 bytes or more, base64url (the protocol's `launchSecret`). */
+const SECRET = /^[A-Za-z0-9_-]{43,128}$/
+
+/**
+ * The launch secret this CLI carries (protocol 2.148.0), or null: KEHIKOT_LAUNCH_SECRET when Kehikot
+ * started this shell's program with it; else the file a host keeps for its port, `<machine
+ * dir>/launch/<port>` (KEHIKOT_LAUNCH_DIR moves the folder), for the first host of `hostAddresses`
+ * that has one. Only this account can read that file, which is the point: a program that can read
+ * it is the person's own. Null with no host that keeps one (an older host): nothing changes then.
+ */
+export function launchSecretOf(env: Env = process.env, platform: string = process.platform): string | null {
+  const said = env.KEHIKOT_LAUNCH_SECRET?.trim()
+  if (said && SECRET.test(said)) return said
+  const dir = env.KEHIKOT_LAUNCH_DIR || join(machineDir(env, platform), 'launch')
+  for (const address of hostAddresses(env)) {
+    const port = /:(\d+)\/m\//.exec(address)?.[1]
+    if (!port) continue
+    try {
+      const kept = readFileSync(join(dir, port), 'utf8').trim()
+      if (SECRET.test(kept)) return kept
+    } catch {
+      /* No file for this host: an older host, or not this one. */
+    }
+  }
+  return null
+}
+
+/** `init` carrying the launch secret as its bearer token, when there is one; as it is otherwise. */
+export function carrying(init: RequestInit | undefined, secret: string | null): RequestInit | undefined {
+  if (!secret) return init
+  const headers = new Headers(init?.headers)
+  headers.set('authorization', `Bearer ${secret}`)
+  return { ...init, headers }
+}
+
+/* Read once, when first found: a host keeps its secret across restarts. */
+let launch: string | null = null
+
+/**
+ * Every request this CLI makes, to Queue or through the host's stable address for it, carries the
+ * launch secret: the one place it is added. A Queue on protocol 2.148.0 started by a host that keeps
+ * one answers its reads (`GET /api/runs`) only with it, and the host answers a program at
+ * `<host>/m/<id>/…` only with it.
+ */
+const fetch: typeof globalThis.fetch = Object.assign(
+  (input: string | URL | Request, init?: RequestInit) => {
+    launch ??= launchSecretOf()
+    return globalThis.fetch(input, carrying(init, launch))
+  },
+  { preconnect: globalThis.fetch.preconnect },
+)
+
 /** How long a registered Queue that does not answer is waited for, in ms: KEHIKOT_QUEUE_PATIENCE seconds, else 20. */
 export function patienceOf(env: Env = process.env): number {
   const said = Number(env.KEHIKOT_QUEUE_PATIENCE)

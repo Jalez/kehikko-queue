@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { beforeInfo } from 'kehikot-module-protocol/serve'
+import { beforeInfo, mintLaunchSecret } from 'kehikot-module-protocol/serve'
 
 import { ASK, SEEN_GONE, STRAIN, TICKET, answer, mcp, mcpAsker, overview, toldOf, tools } from '../doors.ts'
 import { Strain } from '../queue/strain.ts'
@@ -59,6 +59,22 @@ describe('the CLI door refuses what is not a program of this user', () => {
     const answer = await ask('/mcp', { method: 'POST', headers: { origin: 'http://127.0.0.1:8110', 'content-type': 'application/json' }, body: '{}' })
     expect(answer?.status).toBe(403)
     expect(await ask('/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).toBeUndefined()
+  })
+  test('the agent door, started with a launch secret, is refused to a program without it, before queue_wait is answered (protocol 2.148.0)', async () => {
+    const found = process.env.KEHIKOT_LAUNCH_SECRET
+    const secret = mintLaunchSecret()
+    process.env.KEHIKOT_LAUNCH_SECRET = secret
+    try {
+      const wait = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'queue_wait', arguments: { id: 'x' } } })
+      for (const headers of [{}, { authorization: `Bearer ${mintLaunchSecret()}` }] as Record<string, string>[]) {
+        const refused = await ask('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: wait })
+        expect(refused?.status).toBe(401)
+      }
+      expect(await ask('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: wait })).toBeUndefined()
+    } finally {
+      if (found === undefined) delete process.env.KEHIKOT_LAUNCH_SECRET
+      else process.env.KEHIKOT_LAUNCH_SECRET = found
+    }
   })
 })
 
