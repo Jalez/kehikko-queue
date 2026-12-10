@@ -7,7 +7,7 @@ import { guardDecision, manifestSchema, type PlacedGuard } from 'kehikot-module-
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
 import { escaped, planOf, simpleCommands } from '../bin/guard-plan.ts'
-import { guardSettingsOf, guardsFor, WAITING_SAYS } from '../queue/guards.ts'
+import { guardSettingsOf, guardsFor } from '../queue/guards.ts'
 import { MANIFEST } from '../doors.ts'
 import { cliDoor } from '../queue/cli-door.ts'
 import { cliToken } from '../queue/machine.ts'
@@ -32,15 +32,19 @@ const decide = (command: string, env: Record<string, string> = {}) => guardDecis
 describe('Queue\'s guards, as the agent modules enforce them', () => {
   test('two rewrites that the protocol takes: heavy work to the queue, dev servers to a lease', () => {
     const guards = guardsFor(CLI, guardSettingsOf({}))
-    expect(guards.map((one) => [one.id, one.action])).toEqual([['heavy', 'rewrite'], ['dev', 'rewrite'], ['waiting', 'deny']])
+    expect(guards.map((one) => [one.id, one.action])).toEqual([['heavy', 'rewrite'], ['dev', 'rewrite'], ['waiting', 'rewrite']])
     expect(guards[0]!.rewrite).toBe(`'${CLI}' run --guard -- sh -c {command}`)
     expect(guards[1]!.rewrite).toBe(`'${CLI}' lease dev --guard -- sh -c {command}`)
     expect(manifestSchema.parse({ ...MANIFEST, guards }).guards).toHaveLength(3)
   })
-  test('a refused wait points at what wakes a session for CI instead of a loop (Jalez/kehikko#567)', () => {
+  test('a command that may wait goes through the CLI, which judges what runs (Jalez/kehikko#692)', () => {
     const said = decide('until glab ci status | grep -q passed; do sleep 60; done')
-    expect(said).toMatchObject({ action: 'deny', why: WAITING_SAYS })
-    expect(WAITING_SAYS).toContain('call watch with about.ref and end your turn')
+    expect(said.action === 'rewrite' && said.command).toBe(`'${CLI}' run --guard -- sh -c 'until glab ci status | grep -q passed; do sleep 60; done'`)
+  })
+  test('the net catches the real waits the protocol can see: sleep, watch, uptime, load reads, while and for loops', () => {
+    for (const command of ['sleep 5', 'watch -n 5 ls', 'uptime', 'sysctl -n vm.loadavg', 'cat /proc/loadavg', 'while [ -f lock ]; do :; done', 'for i in 1 2; do sleep 1; done']) {
+      expect([command, decide(command).action]).toEqual([command, 'rewrite'])
+    }
   })
   test('the served manifest declares them', () => {
     expect(MANIFEST.guards?.map((one) => one.id)).toEqual(['heavy', 'dev', 'waiting'])

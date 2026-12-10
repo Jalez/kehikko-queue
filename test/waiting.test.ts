@@ -123,14 +123,14 @@ describe('the same refusal on every way in', () => {
     ASK.options = {}
   })
 
-  test('the hook guard denies it, for every agent module that enforces the manifest\'s guards', () => {
+  test('the hook guard sends it through the CLI, for every agent module that enforces the manifest\'s guards', () => {
     const placed: PlacedGuard[] = guardsFor('/x/kehikot-queue', guardSettingsOf({})).map((guard) => ({ module: 'kehikot.queue', name: 'Queue', guard }))
     for (const command of [ISSUE, 'sleep 30', 'watch -n1 uptime', 'sysctl -n vm.loadavg', 'until true; do :; done', 'uptime']) {
       const said = guardDecision(placed, command, { env: {} })
-      expect([command, said.action]).toEqual([command, 'deny'])
+      expect([command, said.action]).toEqual([command, 'rewrite'])
     }
-    for (const command of ['bun test', 'git push', 'bun test watch.test.ts', 'vitest --watch', 'cat uptime.txt', 'echo sleeping']) {
-      expect([command, guardDecision(placed, command, { env: {} }).action === 'deny']).toEqual([command, false])
+    for (const command of ['git push', 'cat uptime.txt', 'echo sleeping']) {
+      expect([command, guardDecision(placed, command, { env: {} }).action]).toEqual([command, 'pass'])
     }
     /* The escape the protocol has for every guard still works. */
     expect(guardDecision(placed, 'KEHIKOT_DIRECT=1 sleep 3', { env: {} }).action).toBe('pass')
