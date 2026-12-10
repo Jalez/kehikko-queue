@@ -100,13 +100,11 @@ describe('end to end through the guard\'s rewrite', () => {
     return { out, err, code }
   }
 
-  test('the prefilter matches, the CLI judges it light, and it runs at once with its exit code and output intact', async () => {
+  test('a here-document body that only talks of waiting is data: the guard leaves the line alone', () => {
+    /* Since protocol 2.154.1 (Jalez/kehikko#567) the guard reads a here-document's body as data, so the prefilter
+       no longer matches and the line runs as written, never rewritten through the CLI. */
     const body = 'We should watch the load.\nuntil it passes\nsleep 5 would be wrong'
-    const done = await through(`gh issue create --title "T" --body-file - <<'EOF'\n${body}\nEOF`)
-    expect(done.code).toBe(3)
-    expect(done.out).toContain(body)
-    expect(done.out).toContain('args: issue create --title T --body-file -')
-    expect(done.err).not.toContain('Not queued')
+    expect(guardDecision(placed, `gh issue create --title "T" --body-file - <<'EOF'\n${body}\nEOF`, { env: {} }).action).toBe('pass')
   })
   test('a real sleep in the same line is refused, with its match named', async () => {
     const refused = await through('gh issue list\nsleep 30')

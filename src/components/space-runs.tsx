@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useState } from 'react'
+import { LoaderCircle, X } from 'lucide-react'
+import type { SpacesRunsResult } from 'kehikot-module-protocol'
+import { useNews } from 'kehikot-module-protocol/client/react'
+
+import { Button } from '@/components/ui/button'
+import { countSaid, runSaid, spaceRunsOf, spaceRunsStamp, unqueueSaid, waitingSaid } from '@/space-runs'
+import type { Host } from '@/wire/use-kehikot'
+
+/**
+ * The open project's Space runs (protocol 2.161.0), read from the host: once as the page has a project, then again
+ * only when the host's news on spaces moves (`useNews`), never on a clock and not while the page is hidden. Null
+ * with no project, outside a host, or from a host that does not answer `spaces.runs` (an older one).
+ */
+export function useSpaceRuns(host: Pick<Host, 'where' | 'projectPath' | 'request' | 'context' | 'visible'>): SpacesRunsResult | null {
+  const [runs, setRuns] = useState<SpacesRunsResult | null>(null)
+  const { request, where, projectPath } = host
+  const asks = where === 'hosted' && Boolean(projectPath)
+  const read = useCallback(async () => {
+    if (!asks) return setRuns(null)
+    try {
+      setRuns(spaceRunsOf(await request('spaces.runs', {})))
+    } catch {
+      setRuns(null)
+    }
+  }, [request, asks])
+  /* The first read, and a read for each project opened. */
+  useEffect(() => {
+    void read()
+  }, [read, projectPath])
+  useNews(spaceRunsStamp(host.context), host.visible ?? true, () => void read())
+  return runs
+}
+
+/** The person's cancel of one waiting start: sent on their press, and only then. Answers what to say, or null. */
+export async function unqueue(request: Host['request'], id: string): Promise<string | null> {
+  try {
+    return unqueueSaid(await request('spaces.unqueue', { id }))
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/**
+ * The section: the runs at work (space, title, conversation, since) and the starts waiting (place, title, why, since)
+ * with Cancel on each. Nothing at all when nothing runs or waits. Text only: a title or a name is never a link.
+ */
+export function SpaceRuns({ runs, compact, onCancel }: { runs: SpacesRunsResult | null; compact: boolean; onCancel: (id: string) => void }) {
+  if (!runs || (!runs.runs.length && !runs.waiting.length)) return null
+  return (
+    <section aria-label="Space runs" className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`} data-testid="space-runs">
+      <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Space runs ({countSaid(runs)})</h2>
+      <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>
+        {runs.runs.map((run) => {
+          const said = runSaid(run)
+          return (
+            <li key={run.id} className={compact ? 'flex min-w-0 flex-col px-1 text-xs' : 'rounded-md border px-2 py-1.5'} data-space-run={run.id}>
+              <div className="flex min-w-0 items-center gap-2">
+                <LoaderCircle className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+                <span className="text-muted-foreground shrink-0 text-xs">At work</span>
+                <span className="min-w-0 flex-1 truncate font-medium" title={said.title}>
+                  {said.title}
+                </span>
+              </div>
+              <p className="text-muted-foreground mt-0.5 text-xs break-words">{said.detail}</p>
+            </li>
+          )
+        })}
+        {runs.waiting.map((one) => {
+          const said = waitingSaid(one)
+          return (
+            <li key={one.id} className={compact ? 'flex min-w-0 flex-col px-1 text-xs' : 'rounded-md border px-2 py-1.5'} data-space-waiting={one.id}>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{said.place}</span>
+                <span className="text-muted-foreground shrink-0 text-xs">Waiting</span>
+                <span className="min-w-0 flex-1 truncate font-medium" title={said.title}>
+                  {said.title}
+                </span>
+                <Button variant="ghost" size="sm" className="size-6 shrink-0 p-0" aria-label={`Cancel the waiting start “${said.title}”`} onClick={() => onCancel(one.id)}>
+                  <X className="size-3" />
+                </Button>
+              </div>
+              <p className="mt-0.5 text-xs break-words" data-testid="space-waits">
+                {said.why}
+              </p>
+              <p className="text-muted-foreground text-xs break-words">{said.detail}</p>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}

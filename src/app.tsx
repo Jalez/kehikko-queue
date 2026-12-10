@@ -6,6 +6,7 @@ import { Cover, coverFor, useServerStanding } from 'kehikot-module-protocol/clie
 
 import { Glance } from '@/components/glance'
 import { HeaderMenus } from '@/components/header-menus'
+import { SpaceRuns, unqueue, useSpaceRuns } from '@/components/space-runs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -101,6 +102,10 @@ export function Screen({
     },
     [host],
   )
+  /* The open project's Space runs (protocol 2.161.0): read from the host, again only on its news; cancelled on the person's press. */
+  const spaceRuns = useSpaceRuns(host)
+  const { request } = host
+  const cancelStart = useCallback((id: string) => void unqueue(request, id).then(setJumpSaid), [request])
   const partName = useCallback((id: string) => host.parts.find((part) => part.id === id)?.heading || id, [host.parts])
   const jump = (run: RunView) => <JumpButton run={run} host={host} partName={partName} onSaid={setJumpSaid} />
 
@@ -260,6 +265,7 @@ export function Screen({
             <Group title="Running" runs={running} compact={level === 'list'}>
               {(run) => row(run, <Cancel run={run} onCancel={() => void act(api.cancel(run.id))} />)}
             </Group>
+            <SpaceRuns runs={spaceRuns} compact={level === 'list'} onCancel={cancelStart} />
             <Leases leases={leased} most={overview?.machine.leasesMost ?? null} compact={level === 'list'} onStop={(id) => void act(api.release(id))} />
             <Group
               title="Finished"
