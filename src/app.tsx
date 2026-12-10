@@ -103,7 +103,7 @@ export function Screen({
     [host],
   )
   /* The open project's Space runs (protocol 2.161.0): read from the host, again only on its news; cancelled on the person's press. */
-  const spaceRuns = useSpaceRuns(host)
+  const { runs: spaceRuns, points: spaceRunsPoints, tick: spaceRunsTick } = useSpaceRuns(host, now)
   const { request } = host
   const cancelStart = useCallback((id: string) => void unqueue(request, id).then(setJumpSaid), [request])
   const partName = useCallback((id: string) => host.parts.find((part) => part.id === id)?.heading || id, [host.parts])
@@ -130,8 +130,12 @@ export function Screen({
      whole as it opens (and again whenever the page is shown after being hidden), then every change. */
   const [follows, setFollows] = useState(0)
   useEffect(
-    () => api.follow({ overview: drawOverview, points: setPoints, point: (one) => setPoints((was) => kept(was, one)), failed }),
-    [api, drawOverview, failed, follows],
+    () => api.follow({ overview: drawOverview, points: setPoints, point: (one) => {
+        setPoints((was) => kept(was, one))
+        /* The sampler's look carries the Space runs chart forward: it has no clock of its own. */
+        spaceRunsTick(one.at)
+      }, failed }),
+    [api, drawOverview, failed, follows, spaceRunsTick],
   )
   /* The cover's Retry: follow the stream again, which sends the whole as it opens. */
   const read = useCallback(() => setFollows((n) => n + 1), [])
@@ -265,7 +269,7 @@ export function Screen({
             <Group title="Running" runs={running} compact={level === 'list'}>
               {(run) => row(run, <Cancel run={run} onCancel={() => void act(api.cancel(run.id))} />)}
             </Group>
-            <SpaceRuns runs={spaceRuns} compact={level === 'list'} onCancel={cancelStart} />
+            <SpaceRuns runs={spaceRuns} points={spaceRunsPoints} width={given ? given.width - (level === "list" ? 16 : 24) : undefined} compact={level === 'list'} onCancel={cancelStart} />
             <Leases leases={leased} most={overview?.machine.leasesMost ?? null} compact={level === 'list'} onStop={(id) => void act(api.release(id))} />
             <Group
               title="Finished"
