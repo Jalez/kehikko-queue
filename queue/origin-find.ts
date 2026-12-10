@@ -28,7 +28,7 @@ export async function branchOf(cwd: string): Promise<string | null> {
   return branch ? branch.slice(0, 120) : null
 }
 
-/** The place a token names, as an origin: project, epic, picked parts, kehikko, and the session. */
+/** The place a token names, as an origin: project, epic, picked parts, the conversation's own space, kehikko, and the session. */
 export async function originFromPlace(place: DoorPlace, cwd: string | null): Promise<Origin> {
   return {
     project: place.project,
@@ -36,6 +36,7 @@ export async function originFromPlace(place: DoorPlace, cwd: string | null): Pro
     projectName: place.projectName ?? null,
     epic: place.epic,
     parts: [...place.parts],
+    ...(place.space?.length ? { space: place.space.map((step) => step.id) } : {}),
     kehikko: place.kehikko?.key ?? null,
     kehikkoName: place.kehikko?.name ?? null,
     session: place.conversation ?? null,
