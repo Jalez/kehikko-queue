@@ -1,4 +1,4 @@
-import { hostPlace, sameTicket, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import { hostPlace, sameTicket, sayingListChanged, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
 
 import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './asks.ts'
 import { runEnv } from './env.ts'
@@ -51,7 +51,7 @@ export interface CliDoorOptions {
   /** How often a follow looks again, in ms. */
   everyMs?: number
   /**
-   * The MCP door, for a `queue_wait` call this door answers as a stream (`waitCall`): `tick` is told
+   * The MCP door: every call to `/mcp` is answered through it here (`mcpCall`), a `queue_wait` as a stream: `tick` is told
    * how the run stands every so often, and throws once the caller has gone, which ends the wait.
    */
   mcp?: (rpc: McpCall, query: URLSearchParams, tick: (said: string) => void) => Promise<{ status: number; body: unknown }>
@@ -68,23 +68,36 @@ export interface McpCall {
 /** The caller of a streamed `queue_wait` went away: the wait ends, and so does its watch. */
 export class CallerGone extends Error {}
 
+/** A JSON-RPC error answer, as the doors would give it. */
+const rpcError = (status: number, code: number, message: string) => Response.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status })
+
 /**
- * A `queue_wait` call (issue #27), answered as a stream so that the wait ends when its caller goes
+ * Every POST to `/mcp`, answered here. This door reads the body to see which call it is, and a body read
+ * here is gone: under Vite the request is node's, and the doors behind read node's stream, which this read
+ * has already drained, so a call handed on after it was never answered (every tool, `tools/list` too,
+ * waited for a body that had gone). So the call is answered where it was read, and nothing read is handed
+ * on. An `initialize` says the tools can change (`sayingListChanged`), as the doors would have.
+ *
+ * A `queue_wait` call (issue #27) is answered as a stream so that the wait ends when its caller goes
  * away: a client that gives up on a long tool call must not keep the run "watched", or its end would
  * not be told to the session as a notice. A client that takes server-sent events and sent a
  * `progressToken` is sent `notifications/progress` while it waits (where the run stands), so a
  * client that resets its timeout on progress keeps the call; any other is sent the one JSON answer.
  */
-export async function waitCall(request: Request, query: URLSearchParams, mcp: NonNullable<CliDoorOptions['mcp']>): Promise<Response | undefined> {
+export async function mcpCall(request: Request, query: URLSearchParams, mcp: NonNullable<CliDoorOptions['mcp']>): Promise<Response> {
   let rpc: McpCall
   try {
-    const text = await request.clone().text()
-    if (text.length > BODY_MOST) return undefined
+    const text = await request.text()
+    if (text.length > BODY_MOST) return rpcError(413, -32600, 'The request is too large.')
     rpc = JSON.parse(text) as McpCall
   } catch {
-    return undefined
+    return rpcError(400, -32700, 'not JSON')
   }
-  if (!rpc || rpc.method !== 'tools/call' || rpc.params?.name !== 'queue_wait') return undefined
+  if (!rpc || typeof rpc !== 'object' || typeof rpc.method !== 'string') return rpcError(400, -32600, 'not a request')
+  if (rpc.method !== 'tools/call' || rpc.params?.name !== 'queue_wait') {
+    const reply = sayingListChanged(rpc as Record<string, unknown>, await mcp(rpc, query, () => {}))
+    return reply.body === null || reply.body === undefined ? new Response(null, { status: reply.status }) : Response.json(reply.body, { status: reply.status })
+  }
   const token = rpc.params?._meta?.progressToken
   const events = (request.headers.get('accept') ?? '').includes('text/event-stream')
   const progress = events && (typeof token === 'string' || typeof token === 'number') ? token : null
@@ -127,10 +140,7 @@ export function cliDoor(options: CliDoorOptions): Before {
     if (path === '/mcp' && request.method === 'POST' && asker !== 'program') {
       return refuse(403, 'This door runs commands, so it answers programs on this computer only, never a page.')
     }
-    if (path === '/mcp' && request.method === 'POST' && options.mcp) {
-      const waited = await waitCall(request, url.searchParams, options.mcp)
-      if (waited) return waited
-    }
+    if (path === '/mcp' && request.method === 'POST' && options.mcp) return mcpCall(request, url.searchParams, options.mcp)
     if (!path.startsWith('/api/queue/')) return undefined
     if (asker !== 'program' || request.headers.get('origin') !== null || request.headers.get('sec-fetch-site') !== null) {
       return refuse(403, 'This door runs commands, so it answers programs on this computer only, never a page.')
