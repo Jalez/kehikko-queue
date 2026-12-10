@@ -84,7 +84,7 @@ function CoresPlot({ rows, cores, axes, active, kept }: { rows: readonly CoreRow
     <ChartContainer config={CPU} className="aspect-auto size-full" data-cores={cores}>
       <AreaChart data={rows as CoreRow[]} margin={axes ? AXES_MARGIN : MARGIN} accessibilityLayer={false}>
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
-        <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, 100]} ticks={[0, 100]} tickFormatter={(v: number) => `${v}%`} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} />
+        <YAxis hide={!axes} width={axes ? 38 : 0} domain={[0, 100]} ticks={[0, 100]} tickFormatter={(v: number) => `${v}%`} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} />
         <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
         {Array.from({ length: cores }, (_, i) => (
           <Area key={i} dataKey={`c${i}`} stackId="cores" type="monotone" stroke="var(--background)" strokeWidth={0.5} fill="var(--color-total)" fillOpacity={i % 2 ? 0.18 : 0.32} isAnimationActive={false} />
