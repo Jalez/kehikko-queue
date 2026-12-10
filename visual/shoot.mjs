@@ -29,8 +29,8 @@ async function answer(route) {
 const WIDTHS = [380, 280, 200]
 const THEMES = ['light', 'dark']
 const CASES = [
-  /* The chart is drawn at once; Space runs once its read is answered. */
-  { name: 'cpu-held', query: 'case=held', wait: '[data-testid="space-runs"]' },
+  /* The CPU chart is drawn at once; Space runs and its chart once the last of its reads on news is answered. */
+  { name: 'cpu-held', query: 'case=held', wait: '[data-space-reads="7"] [data-testid="tile-space-runs"] svg' },
   { name: 'cpu-calm', query: 'case=calm', wait: '[data-testid="tile-load"] svg' },
 ]
 

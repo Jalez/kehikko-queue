@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { spacesRunsResult } from 'kehikot-module-protocol'
 
@@ -106,6 +107,23 @@ const spaceRuns = spacesRunsResult.parse({
   limits: { atWork: 7, startsAnHour: 20, depth: 3, queued: 10 },
 })
 
+/* At work and waiting at each read, oldest first; the last is the list's own answer (one at work, one waiting). */
+const STEPS: Array<[number, number]> = [[2, 0], [4, 1], [6, 3], [7, 5], [7, 6], [5, 2], [3, 1], [1, 1]]
+/** When the read `k` was, spread over the CPU chart's five minutes, ending now. */
+const stepAt = (k: number) => NOW - (STEPS.length - 1 - k) * 40_000
+let shown = 0
+let asked = 0
+function answerNow() {
+  const k = Math.min(asked++, STEPS.length - 1)
+  if (k === STEPS.length - 1) return spaceRuns
+  const [work, wait] = STEPS[k]!
+  return spacesRunsResult.parse({
+    runs: Array.from({ length: work }, (_, i) => ({ ...spaceRuns.runs[0], id: `r${i}` })),
+    waiting: Array.from({ length: wait }, (_, i) => ({ ...spaceRuns.waiting[0], id: `w${i}`, place: i + 1 })),
+    limits: spaceRuns.limits,
+  })
+}
+
 const host = {
   where: 'hosted',
   project: 'app',
@@ -117,14 +135,24 @@ const host = {
   header: () => {},
   activity: () => {},
   /* The held case's project has Space runs (protocol 2.161.0): one at work, one start waiting for the at-work limit. */
-  request: async (method: string) => (method === 'spaces.runs' && held ? spaceRuns : {}),
+  request: async (method: string) => (method === 'spaces.runs' && held ? answerNow() : {}),
   picked: [],
 } as unknown as Host
 
 function Page() {
+  /* The Space runs chart, from a few reads on news over the window (the held case): each a move of the host's
+     spaces news, as Kehikot would send it, ending at the list's own answer. */
+  const [read, setRead] = useState(0)
+  useEffect(() => {
+    if (!held || read >= STEPS.length - 1) return
+    const timer = setTimeout(() => setRead((n) => n + 1), 120)
+    return () => clearTimeout(timer)
+  }, [read])
+  shown = read
+  const told = useMemo(() => ({ ...host, context: { content: [{ source: 'spaces', epic: null, at: new Date(stepAt(read)).toISOString() }] } }) as unknown as Host, [read])
   return (
-    <div data-shot={held ? 'held' : 'calm'}>
-      <Screen host={host} api={api} now={() => NOW} />
+    <div data-shot={held ? 'held' : 'calm'} data-space-reads={read}>
+      <Screen host={told} api={api} now={() => stepAt(shown)} />
     </div>
   )
 }

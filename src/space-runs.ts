@@ -1,4 +1,6 @@
 import { CONTENT_SPACES, newsStamp, spacesRunsResult, spacesUnqueueResult, type SpaceRun, type SpaceRunWaits, type SpacesRunsResult, type SpaceWaiting } from 'kehikot-module-protocol'
+import { KEPT_MS } from '../queue/busy.ts'
+import { clock, type Tip } from './glance.ts'
 
 /**
  * Space runs (protocol 2.161.0): the runs that the open project's spaces started, at work and waiting for one of the
@@ -85,4 +87,47 @@ export function unqueueSaid(answer: unknown): string | null {
   const got = spacesUnqueueResult.safeParse(answer)
   if (!got.success) return 'Kehikot did not say whether that start was cancelled.'
   return got.data.outcome === 'declined' ? got.data.why : null
+}
+
+/* ---- the chart: space runs over time ---- */
+
+/**
+ * One point of the Space runs chart: how many runs were at work and how many starts waited at `at`, and the
+ * at-work limit then. A point is recorded each time `spaces.runs` is read (which is only on the host's news),
+ * and carried forward at the CPU sampler's tick while that already runs: the chart has no clock of its own.
+ */
+export interface SpaceRunsPoint {
+  at: number
+  atWork: number
+  waiting: number
+  limit: number
+}
+
+export function spaceRunsPoint(runs: SpacesRunsResult, at: number): SpaceRunsPoint {
+  return { at, atWork: runs.runs.length, waiting: runs.waiting.length, limit: runs.limits.atWork }
+}
+
+/** `points` with `point` added: oldest first, never two at one time, nothing older than the CPU chart's window (`KEPT_MS`). */
+export function spaceRunsKept(points: readonly SpaceRunsPoint[], point: SpaceRunsPoint, keptMs = KEPT_MS): SpaceRunsPoint[] {
+  return [...points.filter((one) => one.at < point.at && one.at > point.at - keptMs), point]
+}
+
+/** The last point carried to `at` (the sampler's tick): the counts have not changed, or the host would have said. */
+export function spaceRunsCarried(points: readonly SpaceRunsPoint[], at: number, keptMs = KEPT_MS): SpaceRunsPoint[] {
+  const last = points.at(-1)
+  if (!last || at <= last.at) return [...points]
+  return spaceRunsKept(points, { ...last, at }, keptMs)
+}
+
+/** The chart's sentence: what the image shows, in words. */
+export function spaceRunsChartSaid(points: readonly SpaceRunsPoint[]): string {
+  const last = points.at(-1)
+  if (!last) return 'No space runs read yet.'
+  const most = (key: 'atWork' | 'waiting') => Math.max(...points.map((one) => one[key]))
+  return `Space runs: ${last.atWork} at work and ${last.waiting} waiting now, of ${last.limit} at once. Over the last ${Math.round(KEPT_MS / 60_000)} minutes, at most ${most('atWork')} at work and ${most('waiting')} waiting.`
+}
+
+/** A point's tooltip: at work against the limit, the waiting, and the time. */
+export function spaceRunsTip(point: SpaceRunsPoint): Tip {
+  return { value: `${point.atWork} of ${point.limit} at work`, detail: point.waiting ? `${point.waiting} waiting` : 'none waiting', note: clock(point.at) }
 }

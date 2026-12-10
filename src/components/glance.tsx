@@ -3,10 +3,12 @@ import { Area, AreaChart, CartesianGrid, Line, ReferenceDot, ReferenceLine, XAxi
 
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
-import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
+import { AXES_FROM, CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
 import { useBox } from '@/use-box'
 import type { Machine, Point } from '@/wire/api'
 
+import { spaceRunsChartSaid, spaceRunsTip, type SpaceRunsPoint } from '@/space-runs'
+import { KEPT_MS } from '../../queue/busy.ts'
 import type { RunView } from '../../queue/queue.ts'
 import { IDLE_KEY, MOST_KEY } from '../../queue/load.ts'
 
@@ -117,6 +119,7 @@ function AreaPlot<T extends { at: number }>({
   active,
   top,
   step = false,
+  limit,
   format,
 }: {
   data: readonly T[]
@@ -128,6 +131,8 @@ function AreaPlot<T extends { at: number }>({
   active: number | null
   top: number
   step?: boolean
+  /** A limit drawn as a dashed line across the plot (the at-work limit). */
+  limit?: number
   format: (value: number) => string
 }) {
   const first = data[0]?.at ?? 0
@@ -139,6 +144,7 @@ function AreaPlot<T extends { at: number }>({
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
         <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, top]} ticks={[0, top]} tickFormatter={format} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} allowDecimals={false} />
         <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
+        {limit !== undefined ? <ReferenceLine y={limit} stroke="var(--muted-foreground)" strokeDasharray="4 3" ifOverflow="extendDomain" /> : null}
         {on ? <ReferenceLine x={on.at} stroke="var(--muted-foreground)" strokeDasharray="2 2" /> : null}
         <Area dataKey={String(dataKey)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${dataKey})`} fill={`var(--color-${dataKey})`} fillOpacity={0.25} strokeWidth={2} isAnimationActive={false} />
         {also ? <Area dataKey={String(also)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${also})`} fill="none" strokeWidth={1.5} strokeDasharray="4 2" isAnimationActive={false} /> : null}
@@ -173,5 +179,32 @@ function Tile({ layout, title, label, value, sub, subTone, wraps = false, testId
       {inHead ? null : words}
       {children}
     </section>
+  )
+}
+
+const SPACE_RUNS: ChartConfig = { atWork: { label: 'At work', color: 'var(--chart-pass)' }, waiting: { label: 'Waiting', color: 'var(--chart-queue)' } }
+
+/**
+ * Space runs over time, beside their list: how many runs the project's spaces had at work (the area) and how many
+ * starts waited (the dashed line) over the same window as the Whole computer chart, with the at-work limit as a
+ * dashed rule. Its points come only from reads on the host's news and the CPU sampler's tick (`useSpaceRuns`): it
+ * has no clock of its own. The whole row wide at every width; compact (title, words and number on one row) under
+ * 360 px, a sparkline under 260 px.
+ */
+export function SpaceRunsChart({ points, width }: { points: readonly SpaceRunsPoint[]; width?: number }) {
+  const row = useRef<HTMLDivElement>(null)
+  const measured = useBox(row)
+  const wide = width ?? measured?.width ?? null
+  const layout: TileLayout = { ...tileLayout(wide), axes: (wide ?? 0) >= AXES_FROM, compact: (wide ?? 0) < 360 }
+  const last = points.at(-1)!
+  const top = niceTop(Math.max(1, last.limit, ...points.map((one) => Math.max(one.atWork, one.waiting))))
+  return (
+    <div ref={row} className="bg-border grid min-w-0 shrink-0 grid-cols-1 gap-px" data-testid="space-runs-chart" data-axes={layout.axes} data-compact={layout.compact}>
+      <Tile layout={layout} title="Over time" label="Space runs over time" value={`${last.atWork} of ${last.limit}`} sub={`at work · ${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
+        <Plot said={spaceRunsChartSaid(points)} count={points.length} kind="line" height={layout.plot} tip={(i) => spaceRunsTip(points[i]!)} testId="tile-space-runs">
+          {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step limit={last.limit} format={(v) => String(v)} />}
+        </Plot>
+      </Tile>
+    </div>
   )
 }
