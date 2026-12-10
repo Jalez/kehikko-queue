@@ -1,0 +1,200 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { CONTENT_SPACES, NEWS_FOR_METHOD, spacesRunsResult, type SpacesRunsResult } from 'kehikot-module-protocol'
+
+import { Screen } from '../src/app.tsx'
+import { Glance } from '../src/components/glance.tsx'
+import { clockOf, countSaid, runSaid, spaceRunsOf, unqueueSaid, waitingSaid, waitsSaid } from '../src/space-runs.ts'
+import type { Host } from '../src/wire/use-kehikot.ts'
+import { aPoint, streams } from './streams.ts'
+import { aRun } from './inbox.test.ts'
+import { DECLARED as MANIFEST } from '../manifest.ts'
+
+/*
+ * Space runs (protocol 2.161.0): what the open project's spaces started, at work and waiting, read from the host with
+ * `spaces.runs` and again only on its news; a waiting start cancelled with `spaces.unqueue` on the person's press only.
+ * Kehikot's own answer is built elsewhere, so every answer here is made by the protocol's schema.
+ */
+
+afterEach(cleanup)
+
+const SINCE = '2026-12-10T09:55:00.000Z'
+
+/** An answer as the protocol's schema makes it: what any host that answers `spaces.runs` sends. */
+const ANSWER: SpacesRunsResult = spacesRunsResult.parse({
+  runs: [{ id: 'r1', space: ['auth', 'login'], title: 'Login form', module: 'kehikot.claude', session: '9186314e-8c95-472e', since: SINCE, by: { module: null } }],
+  waiting: [
+    {
+      id: 'w1',
+      space: ['auth', 'signup'],
+      title: 'Sign-up flow',
+      queue: ['auth'],
+      place: 1,
+      since: SINCE,
+      waits: { limit: 'at-work', count: 7, of: 7 },
+      by: { module: 'kehikot.claude', session: 's2', space: ['auth'], name: 'Claude Code' },
+    },
+  ],
+  limits: { atWork: 7, startsAnHour: 20, depth: 3, queued: 10 },
+})
+
+describe('what Space runs says', () => {
+  test('why a start waits: the full limit and how full', () => {
+    expect(waitsSaid({ limit: 'at-work', count: 7, of: 7 })).toBe('at-work limit full · 7 of 7')
+    expect(waitsSaid({ limit: 'starts-an-hour', count: 20, of: 20 })).toBe('hourly start limit full · 20 of 20')
+    expect(waitsSaid({ limit: 'depth', count: 4, of: 3 })).toBe('depth limit full · 4 of 3')
+  })
+
+  test('a run at work: its title, then its space, its conversation and since when', () => {
+    expect(runSaid(ANSWER.runs[0]!)).toEqual({ title: 'Login form', detail: `auth › login · claude · 9186314e · since ${clockOf(SINCE)}` })
+    expect(runSaid({ ...ANSWER.runs[0]!, session: null, title: '' })).toEqual({ title: 'auth › login', detail: `auth › login · claude · starting · since ${clockOf(SINCE)}` })
+  })
+
+  test('a start waiting: its place, title, why and since when, and who queued it', () => {
+    expect(waitingSaid(ANSWER.waiting[0]!)).toEqual({
+      place: '#1',
+      title: 'Sign-up flow',
+      why: 'at-work limit full · 7 of 7',
+      detail: `auth › signup · queued by Claude Code in auth · since ${clockOf(SINCE)}`,
+    })
+    expect(waitingSaid({ ...ANSWER.waiting[0]!, by: { module: null, session: null, space: null, name: '' } }).detail).toContain('queued by you')
+    expect(countSaid(ANSWER)).toBe('1 at work, 1 waiting')
+  })
+
+  test('only an answer the protocol accepts is drawn; a cancel says only a no', () => {
+    expect(spaceRunsOf(ANSWER)).toEqual(ANSWER)
+    expect(spaceRunsOf({})).toBeNull()
+    expect(spaceRunsOf({ runs: [], waiting: [], limits: { atWork: 0 } })).toBeNull()
+    expect(unqueueSaid({ outcome: 'changed' })).toBeNull()
+    expect(unqueueSaid({ outcome: 'unchanged' })).toBeNull()
+    expect(unqueueSaid({ outcome: 'declined', why: 'Nothing was cancelled.' })).toBe('Nothing was cancelled.')
+    expect(unqueueSaid({ outcome: 'declined' })).toBe('Kehikot did not say whether that start was cancelled.')
+  })
+
+  test('the manifest asks for what it calls, and follows the news', () => {
+    expect(MANIFEST.declares.uses).toEqual(expect.arrayContaining(['spaces:read', 'spaces:links']))
+    expect(MANIFEST.reacts).toContain('content')
+    expect(NEWS_FOR_METHOD['spaces.runs']).toBe(CONTENT_SPACES)
+  })
+})
+
+/** A host whose `request` records every call and answers `spaces.runs` with `answer`. */
+function hostWith(answer: unknown = ANSWER, over: Partial<Host> = {}) {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  const host: Host = {
+    where: 'hosted',
+    project: 'p',
+    projectPath: '/p',
+    projectId: null,
+    epic: 'queue',
+    parts: [],
+    theme: 'light',
+    header: () => {},
+    activity: () => {},
+    picked: [],
+    visible: true,
+    context: null,
+    request: async (method: string, params: Record<string, unknown> = {}) => {
+      calls.push({ method, params })
+      if (method === 'spaces.runs') return answer
+      if (method === 'spaces.unqueue') return { outcome: 'declined', why: 'Not now.' }
+      return {}
+    },
+    ...over,
+  }
+  return { host, calls }
+}
+
+const api = () => ({
+  ...streams([aPoint(62)]).api,
+  runs: async () => ({ runs: [aRun({ state: 'running' })], machine: { cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 } }),
+  output: async () => ({ text: '', next: 0, size: 0 }),
+  cancel: async () => ({ runs: [], machine: { cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 } }),
+  move: async () => ({ runs: [], machine: { cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 } }),
+  release: async () => ({ runs: [], machine: { cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 } }),
+})
+
+const settle = (ms = 30) => act(async () => {
+  await new Promise((done) => setTimeout(done, ms))
+})
+const reads = (calls: Array<{ method: string }>) => calls.filter((one) => one.method === 'spaces.runs').length
+const news = (at: string) => ({ content: [{ source: CONTENT_SPACES, epic: null, at }] }) as unknown as Host['context']
+
+describe('the Space runs section', () => {
+  test('shows what is at work and what waits, and why', async () => {
+    const { host } = hostWith()
+    render(<Screen host={host} api={api()} now={() => Date.parse(SINCE)} box={{ width: 600, height: 800 }} />)
+    await settle()
+    const section = screen.getByRole('region', { name: 'Space runs' })
+    expect(within(section).getByRole('heading').textContent).toBe('Space runs (1 at work, 1 waiting)')
+    expect(section.textContent).toContain('Login form')
+    expect(section.textContent).toContain('auth › login · claude · 9186314e')
+    expect(section.textContent).toContain('#1')
+    expect(section.textContent).toContain('Sign-up flow')
+    expect(within(section).getByTestId('space-waits').textContent).toBe('at-work limit full · 7 of 7')
+  })
+
+  test('reads once, then only on news of spaces: never on a clock, not for other news', async () => {
+    const { host, calls } = hostWith()
+    const view = render(<Screen host={host} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle()
+    expect(reads(calls)).toBe(1)
+    /* Time passes with no news: no read. */
+    await settle(200)
+    expect(reads(calls)).toBe(1)
+    /* News of something else: no read. */
+    view.rerender(<Screen host={{ ...host, context: { content: [{ source: 'kehikot.notes', epic: null, at: '2026-12-10T10:00:00.000Z' }] } as unknown as Host['context'] }} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle(120)
+    expect(reads(calls)).toBe(1)
+    /* News of spaces, then more of it: one read for each move. */
+    view.rerender(<Screen host={{ ...host, context: news('2026-12-10T10:01:00.000Z') }} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle(120)
+    expect(reads(calls)).toBe(2)
+    view.rerender(<Screen host={{ ...host, context: news('2026-12-10T10:02:00.000Z') }} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle(120)
+    expect(reads(calls)).toBe(3)
+  })
+
+  test('Cancel sends spaces.unqueue for that start on the press, and only then; a no is said', async () => {
+    const { host, calls } = hostWith()
+    render(<Screen host={host} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle()
+    expect(calls.some((one) => one.method === 'spaces.unqueue')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel the waiting start “Sign-up flow”' }))
+    await settle()
+    expect(calls.filter((one) => one.method === 'spaces.unqueue')).toEqual([{ method: 'spaces.unqueue', params: { id: 'w1' } }])
+    expect(screen.getByTestId('jump-said').textContent).toBe('Not now.')
+  })
+
+  test('nothing at work or waiting, an older host, or no project: no section and no noise', async () => {
+    for (const [answer, over] of [
+      [{ runs: [], waiting: [], limits: ANSWER.limits }, {}],
+      [{ error: 'unknown method' }, {}],
+      [ANSWER, { projectPath: '' }],
+      [ANSWER, { where: 'unhosted' as const }],
+    ] as const) {
+      const { host, calls } = hostWith(answer, over)
+      render(<Screen host={host} api={api()} box={{ width: 600, height: 800 }} />)
+      await settle()
+      expect(screen.queryByTestId('space-runs')).toBeNull()
+      if (over && 'projectPath' in over) expect(reads(calls)).toBe(0)
+      cleanup()
+    }
+  })
+})
+
+describe('the held reason is read whole', () => {
+  test('at 380 px it has a line of its own and wraps to two lines, never cut', () => {
+    const held = [aRun({ id: 'h', state: 'queued', kind: 'e2e', position: 1 })]
+    const points = [aPoint(40, { at: 58_000 }), aPoint(5)]
+    for (const width of [356, 256, 176]) {
+      render(<Glance runs={held} machine={{ cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 }} points={points} now={60_000} width={width} />)
+      const sub = screen.getByTestId('tile-load-sub')
+      expect(sub.textContent).toMatch(/cores? free, needs 2|memory pressure/)
+      expect(sub.className).toContain('line-clamp-2')
+      expect(sub.className).not.toContain('truncate')
+      expect(screen.getByTestId('tile-load-head').contains(sub)).toBe(false)
+      cleanup()
+    }
+  })
+})

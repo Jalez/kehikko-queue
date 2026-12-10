@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { spacesRunsResult } from 'kehikot-module-protocol'
 
 import './fixture.css'
 
@@ -12,7 +13,8 @@ import type { Host } from '../src/wire/use-kehikot.ts'
  * The page `shoot.mjs` photographs: Queue's own page, as wide as the window (which is how a container holds
  * it), from made-up figures pushed the way its stream pushes them — no Kehikot, no server, no process of
  * this computer. Query:
- *   ?case=held    a 12-core computer 86% busy, one run waiting for cores ("1 core free, needs 2"), one running.
+ *   ?case=held    a 12-core computer 86% busy, one run waiting for cores ("1 core free, needs 2"), one running; and
+ *                 Space runs: one at work, one start waiting for the at-work limit.
  *   ?case=calm    the same computer 30% busy, nothing waiting.
  *   ?theme=dark   the `dark` class on <html>, set before the first draw, as the host sets it.
  */
@@ -87,6 +89,23 @@ const api: Api = {
   release: async () => overview,
 }
 
+const spaceRuns = spacesRunsResult.parse({
+  runs: [{ id: 'r1', space: ['auth', 'login'], title: 'Login form', module: 'kehikot.claude', session: '9186314e-8c95', since: new Date(NOW - 12 * 60_000).toISOString(), by: { module: null } }],
+  waiting: [
+    {
+      id: 'w1',
+      space: ['auth', 'signup'],
+      title: 'Sign-up flow with a long title that has to wrap',
+      queue: ['auth'],
+      place: 1,
+      since: new Date(NOW - 3 * 60_000).toISOString(),
+      waits: { limit: 'at-work', count: 7, of: 7 },
+      by: { module: 'kehikot.claude', session: 's2', space: ['auth'], name: 'Claude Code' },
+    },
+  ],
+  limits: { atWork: 7, startsAnHour: 20, depth: 3, queued: 10 },
+})
+
 const host = {
   where: 'hosted',
   project: 'app',
@@ -97,7 +116,8 @@ const host = {
   theme: dark ? 'dark' : 'light',
   header: () => {},
   activity: () => {},
-  request: async () => ({}),
+  /* The held case's project has Space runs (protocol 2.161.0): one at work, one start waiting for the at-work limit. */
+  request: async (method: string) => (method === 'spaces.runs' && held ? spaceRuns : {}),
   picked: [],
 } as unknown as Host
 

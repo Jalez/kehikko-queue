@@ -26,6 +26,8 @@ function setup(runs: Overview['runs'], over: Partial<Host> = {}, answer: unknown
     header: () => {},
     activity: () => {},
     request: async (method, params) => {
+      /* The page's own Space runs read (test/space-runs.test.tsx) is not what these tests are about. */
+      if (method === 'spaces.runs') return {}
       asked.push({ method, params })
       return answer
     },

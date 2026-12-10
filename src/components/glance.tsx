@@ -60,6 +60,7 @@ export function Glance({ runs, machine, points = [], now, width, onOpen }: { run
         value={wholeSaid(last)}
         sub={held ?? (last ? `${coresLine(last)} · ${WINDOW_SAID}` : `measured ${WINDOW_SAID}`)}
         subTone={held ? 'text-destructive' : undefined}
+        wraps={held !== null}
         testId="tile-load"
       >
         <Plot said={computerSaid(machine, points, held)} count={rows.length > 1 ? rows.length : 0} kind="line" height={layout.plot} tip={(i) => cpuTip(points[i]!)} testId="tile-load" hint={onOpen ? CHART_HINTS.cpu : undefined} onOpen={onOpen ? () => onOpen(IDLE_KEY) : undefined}>
@@ -153,9 +154,10 @@ function AreaPlot<T extends { at: number }>({
  * one row, the plot directly under it; side by side the words go on a line under the title. Nothing
  * overlays the plot but the tooltip, which sits outside it.
  */
-function Tile({ layout, title, label, value, sub, subTone, testId, children }: { layout: TileLayout; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; subTone?: string; testId: string; children: React.ReactNode }) {
+function Tile({ layout, title, label, value, sub, subTone, wraps = false, testId, children }: { layout: TileLayout; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; subTone?: string; /** The words are a reason read whole (why a run is held): a line of their own under the head at every width, wrapped to two lines, never cut to "1.". */ wraps?: boolean; testId: string; children: React.ReactNode }) {
+  const inHead = layout.compact && !wraps
   const words = (
-    <p className={`min-w-0 truncate text-[11px] ${subTone ?? 'text-muted-foreground'} ${layout.compact ? 'flex-1' : ''}`} style={{ lineHeight: `${layout.compact ? HEAD_HEIGHT : SUB_HEIGHT}px` }} title={sub}>
+    <p className={`min-w-0 text-[11px] ${wraps ? 'line-clamp-2 break-words' : 'truncate'} ${subTone ?? 'text-muted-foreground'} ${inHead ? 'flex-1' : ''}`} style={{ lineHeight: `${inHead ? HEAD_HEIGHT : SUB_HEIGHT}px` }} title={sub} data-testid={`${testId}-sub`}>
       {sub}
     </p>
   )
@@ -163,12 +165,12 @@ function Tile({ layout, title, label, value, sub, subTone, testId, children }: {
     <section aria-label={label ?? title} className="bg-background flex min-w-0 flex-col" style={{ padding: `${PAD_Y}px ${PAD_X}px`, rowGap: ROW_GAP }} data-testid={testId}>
       <div className="flex min-w-0 items-baseline justify-between gap-2" style={{ height: HEAD_HEIGHT, lineHeight: `${HEAD_HEIGHT}px` }} data-testid={`${testId}-head`}>
         <h2 className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{title}</h2>
-        {layout.compact ? words : null}
+        {inHead ? words : null}
         <p className="min-w-0 truncate text-sm font-semibold tabular-nums" data-testid={`${testId}-value`} title={value}>
           {value}
         </p>
       </div>
-      {layout.compact ? null : words}
+      {inHead ? null : words}
       {children}
     </section>
   )

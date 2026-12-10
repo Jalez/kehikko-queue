@@ -143,7 +143,8 @@ describe('pressing a chart opens its setting', () => {
     await settle()
     fireEvent.click(screen.getByTestId('tile-load-plot').firstElementChild as HTMLElement)
     await settle()
-    expect(asked).toEqual([['settings.open', { key: IDLE_KEY }]])
+    /* Besides the page's own Space runs read (test/space-runs.test.tsx), the press asks one thing. */
+    expect(asked.filter(([method]) => method !== 'spaces.runs')).toEqual([['settings.open', { key: IDLE_KEY }]])
     expect(screen.queryByTestId('jump-said')).toBeNull()
   })
 
