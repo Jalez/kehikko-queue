@@ -4,7 +4,9 @@ import { CONTENT_SPACES, NEWS_FOR_METHOD, spacesRunsResult, type SpacesRunsResul
 
 import { Screen } from '../src/app.tsx'
 import { Glance } from '../src/components/glance.tsx'
-import { clockOf, countSaid, runSaid, spaceRunsOf, unqueueSaid, waitingSaid, waitsSaid } from '../src/space-runs.ts'
+import { clockOf, countSaid, runSaid, spaceRunsCarried, spaceRunsChartSaid, spaceRunsKept, spaceRunsOf, spaceRunsPoint, spaceRunsTip, unqueueSaid, waitingSaid, waitsSaid } from '../src/space-runs.ts'
+import { clock } from '../src/glance.ts'
+import { KEPT_MS } from '../queue/busy.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { aPoint, streams } from './streams.ts'
 import { aRun } from './inbox.test.ts'
@@ -196,5 +198,69 @@ describe('the held reason is read whole', () => {
       expect(screen.getByTestId('tile-load-head').contains(sub)).toBe(false)
       cleanup()
     }
+  })
+})
+
+describe('the Space runs chart: points only from reads on news and the sampler’s tick', () => {
+  const at = (atWork: number, waiting: number, when: number) => ({ at: when, atWork, waiting, limit: 7 })
+
+  test('a read is one point: at work, waiting and the at-work limit', () => {
+    expect(spaceRunsPoint(ANSWER, 1000)).toEqual({ at: 1000, atWork: 1, waiting: 1, limit: 7 })
+  })
+
+  test('kept over the Whole computer chart’s window, oldest first, never two at one time', () => {
+    const kept = spaceRunsKept([at(1, 0, 0), at(2, 0, 100_000), at(3, 1, 200_000)], at(4, 2, 200_000 + KEPT_MS - 50_000))
+    expect(kept.map((one) => one.atWork)).toEqual([3, 4])
+    expect(spaceRunsKept([at(1, 0, 5000)], at(2, 0, 5000))).toEqual([at(2, 0, 5000)])
+  })
+
+  test('the sampler’s tick carries the last point forward; with no read yet, or an older tick, nothing is added', () => {
+    expect(spaceRunsCarried([at(2, 1, 1000)], 3000)).toEqual([at(2, 1, 1000), at(2, 1, 3000)])
+    expect(spaceRunsCarried([], 3000)).toEqual([])
+    expect(spaceRunsCarried([at(2, 1, 5000)], 3000)).toEqual([at(2, 1, 5000)])
+  })
+
+  test('its sentence and its tooltip say the numbers in words', () => {
+    expect(spaceRunsChartSaid([at(4, 2, 0), at(1, 1, 1000)])).toBe('Space runs: 1 at work and 1 waiting now, of 7 at once. Over the last 5 minutes, at most 4 at work and 2 waiting.')
+    expect(spaceRunsTip(at(3, 0, 1000))).toEqual({ value: '3 of 7 at work', detail: 'none waiting', note: clock(1000) })
+  })
+
+  test('drawn after the second read on news, beside the list; the sampler’s tick adds a point and asks the host nothing', async () => {
+    const played = streams([aPoint(62)])
+    const { host, calls } = hostWith()
+    const fake = { ...api(), ...played.api }
+    let clockNow = 100_000
+    const draw = (context: Host['context']) => <Screen host={{ ...host, context }} api={fake} now={() => clockNow} box={{ width: 600, height: 900 }} />
+    const view = render(draw(null))
+    await settle()
+    expect(screen.queryByTestId('space-runs-chart')).toBeNull()
+    clockNow = 110_000
+    view.rerender(draw(news('2026-12-10T10:01:00.000Z')))
+    await settle(120)
+    expect(reads(calls)).toBe(2)
+    const chart = screen.getByTestId('space-runs-chart')
+    expect(within(chart).getByTestId('tile-space-runs-value').textContent).toBe('1 of 7 at work')
+    expect(within(chart).getByRole('img').getAttribute('aria-label')).toBe(spaceRunsChartSaid([at(1, 1, 100_000), at(1, 1, 110_000)]))
+    /* The sampler looks (its own clock, already running for the CPU chart): one more point, no request. */
+    act(() => played.point(aPoint(50, { at: 112_000 })))
+    await settle()
+    expect(reads(calls)).toBe(2)
+    expect(within(screen.getByTestId('space-runs-chart')).getByRole('img').getAttribute('aria-label')).toContain('1 at work and 1 waiting now')
+  })
+
+  test('nothing at work or waiting now, but some in the window: the section stays, with the chart and "none now"', async () => {
+    let answer: unknown = ANSWER
+    const { host } = hostWith()
+    const asking: Host = { ...host, request: async (method) => (method === 'spaces.runs' ? answer : {}) }
+    let clockNow = 100_000
+    const draw = (context: Host['context']) => <Screen host={{ ...asking, context }} api={api()} now={() => clockNow} box={{ width: 600, height: 900 }} />
+    const view = render(draw(null))
+    await settle()
+    answer = { ...ANSWER, runs: [], waiting: [] }
+    clockNow = 110_000
+    view.rerender(draw(news('2026-12-10T10:01:00.000Z')))
+    await settle(120)
+    expect(screen.getByRole('region', { name: 'Space runs' }).querySelector('h2')!.textContent).toBe('Space runs (none now)')
+    expect(screen.getByTestId('tile-space-runs-value').textContent).toBe('0 of 7 at work')
   })
 })

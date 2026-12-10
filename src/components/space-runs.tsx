@@ -4,7 +4,8 @@ import type { SpacesRunsResult } from 'kehikot-module-protocol'
 import { useNews } from 'kehikot-module-protocol/client/react'
 
 import { Button } from '@/components/ui/button'
-import { countSaid, runSaid, spaceRunsOf, spaceRunsStamp, unqueueSaid, waitingSaid } from '@/space-runs'
+import { SpaceRunsChart } from '@/components/glance'
+import { countSaid, runSaid, spaceRunsCarried, spaceRunsKept, spaceRunsOf, spaceRunsPoint, spaceRunsStamp, unqueueSaid, waitingSaid, type SpaceRunsPoint } from '@/space-runs'
 import type { Host } from '@/wire/use-kehikot'
 
 /**
@@ -12,24 +13,38 @@ import type { Host } from '@/wire/use-kehikot'
  * only when the host's news on spaces moves (`useNews`), never on a clock and not while the page is hidden. Null
  * with no project, outside a host, or from a host that does not answer `spaces.runs` (an older one).
  */
-export function useSpaceRuns(host: Pick<Host, 'where' | 'projectPath' | 'request' | 'context' | 'visible'>): SpacesRunsResult | null {
+export function useSpaceRuns(host: Pick<Host, 'where' | 'projectPath' | 'request' | 'context' | 'visible'>, now: () => number = Date.now): SpaceRunsRead {
   const [runs, setRuns] = useState<SpacesRunsResult | null>(null)
+  /* The chart's points: one per read, carried forward at the CPU sampler's tick (`tick`). No clock of its own. */
+  const [points, setPoints] = useState<SpaceRunsPoint[]>([])
   const { request, where, projectPath } = host
   const asks = where === 'hosted' && Boolean(projectPath)
   const read = useCallback(async () => {
     if (!asks) return setRuns(null)
     try {
-      setRuns(spaceRunsOf(await request('spaces.runs', {})))
+      const got = spaceRunsOf(await request('spaces.runs', {}))
+      setRuns(got)
+      if (got) setPoints((was) => spaceRunsKept(was, spaceRunsPoint(got, now())))
     } catch {
       setRuns(null)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, asks])
-  /* The first read, and a read for each project opened. */
+  /* The first read, and a read for each project opened: another project's points are not this one's. */
   useEffect(() => {
+    setPoints([])
     void read()
   }, [read, projectPath])
   useNews(spaceRunsStamp(host.context), host.visible ?? true, () => void read())
-  return runs
+  const tick = useCallback((at: number) => setPoints((was) => spaceRunsCarried(was, at)), [])
+  return { runs, points, tick }
+}
+
+/** What `useSpaceRuns` holds: the last read, the chart's points, and `tick`, the CPU sampler's look carrying the last point forward. */
+export interface SpaceRunsRead {
+  runs: SpacesRunsResult | null
+  points: SpaceRunsPoint[]
+  tick: (at: number) => void
 }
 
 /** The person's cancel of one waiting start: sent on their press, and only then. Answers what to say, or null. */
@@ -43,13 +58,16 @@ export async function unqueue(request: Host['request'], id: string): Promise<str
 
 /**
  * The section: the runs at work (space, title, conversation, since) and the starts waiting (place, title, why, since)
- * with Cancel on each. Nothing at all when nothing runs or waits. Text only: a title or a name is never a link.
+ * with Cancel on each, under the chart of them over time (`SpaceRunsChart`). Nothing at all when nothing runs, waits
+ * or did in the chart's window. Text only: a title or a name is never a link.
  */
-export function SpaceRuns({ runs, compact, onCancel }: { runs: SpacesRunsResult | null; compact: boolean; onCancel: (id: string) => void }) {
-  if (!runs || (!runs.runs.length && !runs.waiting.length)) return null
+export function SpaceRuns({ runs, points = [], compact, width, onCancel }: { runs: SpacesRunsResult | null; points?: readonly SpaceRunsPoint[]; compact: boolean; width?: number; onCancel: (id: string) => void }) {
+  const lately = points.some((one) => one.atWork > 0 || one.waiting > 0)
+  if (!runs || (!runs.runs.length && !runs.waiting.length && !lately)) return null
   return (
     <section aria-label="Space runs" className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`} data-testid="space-runs">
-      <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Space runs ({countSaid(runs)})</h2>
+      <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Space runs{runs.runs.length || runs.waiting.length ? ` (${countSaid(runs)})` : ' (none now)'}</h2>
+      {points.length > 1 ? <SpaceRunsChart points={points} width={width} /> : null}
       <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>
         {runs.runs.map((run) => {
           const said = runSaid(run)
