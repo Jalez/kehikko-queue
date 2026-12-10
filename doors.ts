@@ -11,6 +11,7 @@ import {
   shortPath,
   type HostHasProjectOptions,
   type Reply,
+  watching,
 } from 'kehikot-module-protocol/serve'
 
 import { DECLARED, ID, VERSION } from './manifest.ts'
@@ -20,7 +21,7 @@ import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './queu
 import { runEnv } from './queue/env.ts'
 import { originFromCwd, originFromPlace } from './queue/origin-find.ts'
 import { Feed } from './queue/feed.ts'
-import { cpuPoint, makeStream, publishNow, pushWith, runsChanged, waitingMoved } from './live.ts'
+import { cpuPoint, makeStream, publishNow, pushWith, RUNS_TOPIC, runsChanged, waitingMoved } from './live.ts'
 import { logFile } from './queue/runner.ts'
 import { cliToken, logsDir, queueDir } from './queue/machine.ts'
 import { askedSaid, placeSaid } from './queue/who.ts'
@@ -692,6 +693,9 @@ export function queuePushes(q: () => Queue = queue) {
   }
   return {
     initial: () => {
+      /* The stream opening is already among the followers. With no other, there is nobody to bring level,
+         and a delta published now would reach only the opener, after its whole. */
+      if (watching(RUNS_TOPIC) <= 1) pushed = null
       const level = runs()
       if (level) publishNow(level)
       const whole = FEED.read(part(), null)
