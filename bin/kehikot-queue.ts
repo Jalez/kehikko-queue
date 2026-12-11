@@ -682,6 +682,17 @@ export interface LeaseParsed {
   agent: string | null
   keep: string[]
   argv: string[]
+  /** 2.170.0: how many ports the one lease holds (`--ports`), 1 when not said. */
+  ports?: number
+  /** 2.170.0: the lease is a person's own press (`--person`): shown as theirs, not held to the agents' limit. */
+  person?: boolean
+}
+
+/** 2.170.0: what a lease's command is told of its ports: `PORT` the first, `PORTS` all, `PORT_1` … `PORT_<n>`. */
+export function portsEnv(ports: readonly number[]): Record<string, string> {
+  const env: Record<string, string> = { PORT: String(ports[0]), PORTS: ports.join(' ') }
+  ports.forEach((port, at) => (env[`PORT_${at + 1}`] = String(port)))
+  return env
 }
 
 export function parseLease(args: string[], env: Env = process.env): LeaseParsed | string {
@@ -704,6 +715,11 @@ export function parseLease(args: string[], env: Env = process.env): LeaseParsed 
     else if (arg === '--agent') out.agent = value()?.slice(0, 60) || null
     else if (arg === '--keep-env') out.keep.push(value() ?? '')
     else if (arg === '--guard') out.guard = true
+    else if (arg === '--ports') {
+      const count = Number(value())
+      if (!Number.isInteger(count) || count < 1 || count > 8) return '--ports is how many ports the one lease holds, 1 to 8: --ports 3.'
+      out.ports = count
+    } else if (arg === '--person') out.person = true
     else return `I do not know ${arg}. Put the command after --.`
   }
   if (!out.argv.length) return 'Put the dev server\'s command after --: kehikot-queue lease dev --port-range 5280-5299 -- bun run dev'
@@ -731,7 +747,9 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
     SAY(`${why} Running the dev server here, now, without a lease, on port ${port}.`)
     return new Promise<number>((done) => {
       const argv = parsed.argv.map((word) => word.replaceAll('{port}', String(port)))
-      const child = spawn(argv[0]!, argv.slice(1), { stdio: ['ignore', 'inherit', 'inherit'], env: { ...env, PORT: String(port) } })
+      const count = parsed.ports ?? 1
+      const all = Array.from({ length: count }, (_, at) => port + at)
+      const child = spawn(argv[0]!, argv.slice(1), { stdio: ['ignore', 'inherit', 'inherit'], env: { ...env, ...portsEnv(all) } })
       child.on('error', (error) => {
         SAY(`could not run ${argv[0]}: ${error.message}`)
         done(127)
@@ -757,6 +775,8 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
         keepEnv: parsed.keep,
         label: parsed.label ?? autoLabel(parsed.argv, cwd),
         range: parsed.range,
+        ...(parsed.ports && parsed.ports > 1 ? { ports: parsed.ports } : {}),
+        ...(parsed.person ? { person: true } : {}),
         ttlMinutes: parsed.ttl,
         session: parsed.session,
         agent: parsed.agent,

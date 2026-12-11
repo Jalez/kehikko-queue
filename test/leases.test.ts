@@ -149,3 +149,34 @@ describe('a lease ends, and its server\'s whole group is stopped', () => {
     expect(leaseSaid(l.view(lease), lease.startedAt)).toContain(`on port ${lease.port} (http://localhost:${lease.port}) — running, 60 min left`)
   })
 })
+
+describe('one lease with several ports, and the person’s own press (protocol 2.170.0, Jalez/kehikko#779)', () => {
+  test('a three-port lease holds three free ports, tells its command all of them, and counts as one lease', async () => {
+    const l = leases({ most: 1, busy: [5281] })
+    const lease = await l.take(ask({ ports: 3, argv: ['sh', '-c', 'echo "ports $PORTS first $PORT third $PORT_3"; sleep 30 & wait'] }))
+    if (typeof lease === 'string') throw new Error(lease)
+    expect(lease.ports).toEqual([5280, 5282, 5283])
+    expect(await until(() => l.output(lease.id, 0).text.includes('ports 5280 5282 5283 first 5280 third 5283'))).toBe(true)
+    /* The agents' one slot is taken by this one lease, whatever its ports. */
+    expect(typeof (await l.take(ask()))).toBe('string')
+  })
+
+  test('a person’s own press is never held to the agents’ limit, and leaves that limit to them', async () => {
+    const l = leases({ most: 1 })
+    const yours = await l.take(ask({ ports: 3, person: true, label: 'Try #9' }))
+    if (typeof yours === 'string') throw new Error(yours)
+    expect(yours.person).toBe(true)
+    const agent = await l.take(ask({ label: 'agent dev' }))
+    if (typeof agent === 'string') throw new Error(agent)
+    expect(agent.ports ?? [agent.port]).not.toContain(yours.port)
+    for (const port of agent.ports ?? [agent.port]) expect(yours.ports).not.toContain(port)
+    expect(typeof (await l.take(ask({ label: 'second agent' })))).toBe('string')
+  })
+
+  test('too few free ports for the lease: refused in words, and nothing held', async () => {
+    const l = leases({ busy: [5281, 5282, 5283, 5284, 5285, 5286, 5287, 5288, 5289, 5290, 5291, 5292, 5293, 5294, 5295, 5296, 5297, 5298, 5299] })
+    const refused = await l.take(ask({ ports: 2 }))
+    expect(refused).toBe('2 free ports from 5280 to 5299 are not there on this computer.')
+    expect(l.running()).toEqual([])
+  })
+})

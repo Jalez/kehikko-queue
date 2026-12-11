@@ -329,7 +329,7 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
   return (
     <section aria-label="Dev servers" className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`} data-testid="leases">
       <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-        Dev servers ({leases.length}{most !== null ? ` of ${most}` : ''})
+        {leasesSaid(leases, most)}
       </h2>
       <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>
         {leases.map((lease) => (
@@ -339,14 +339,19 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
               <span className="min-w-0 flex-1 truncate font-medium" title={lease.argv.join(' ')}>
                 {lease.label}
               </span>
-              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">:{lease.port}</span>
+              {lease.person ? (
+                <span className="text-muted-foreground shrink-0 text-xs" title="You pressed for this one: it is yours, and does not count against the dev servers agents may lease." data-lease-person>
+                  yours
+                </span>
+              ) : null}
+              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{portsSaid(lease)}</span>
               <Button variant="ghost" size="sm" className="size-6 p-0" aria-label={`Stop the dev server “${lease.label}”`} onClick={() => onStop(lease.id)}>
                 <X className="size-3" />
               </Button>
             </div>
             {compact ? null : (
               <p className="text-muted-foreground mt-0.5 text-xs break-words">
-                localhost:{lease.port} · leased by {whoAsked(lease.asker)} · until {short(lease.until)}
+                localhost:{(lease.ports ?? [lease.port]).join(', ')} · {lease.person ? 'your press, not counted against agents' : `leased by ${whoAsked(lease.asker)}`} · until {short(lease.until)}
               </p>
             )}
           </li>
@@ -354,6 +359,25 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
       </ul>
     </section>
   )
+}
+
+/**
+ * The dev servers' heading (Jalez/kehikko#779): agents' leases against the limit they share, and the person's own
+ * presses beside it, never counted in it: "Dev servers (1 of 1, and 1 of yours)".
+ */
+export function leasesSaid(leases: readonly Pick<LeaseView, 'person'>[], most: number | null): string {
+  const yours = leases.filter((one) => one.person).length
+  const agents = leases.length - yours
+  const counted = `${agents}${most !== null ? ` of ${most}` : ''}`
+  return `Dev servers (${counted}${yours ? `, and ${yours} of yours` : ''})`
+}
+
+/** A lease's ports, short: `:5280`, or `:5280–5282` for several in a row, else each. */
+export function portsSaid(lease: Pick<LeaseView, 'port' | 'ports'>): string {
+  const ports = lease.ports ?? [lease.port]
+  if (ports.length === 1) return `:${ports[0]}`
+  const inRow = ports.every((port, at) => at === 0 || port === ports[at - 1]! + 1)
+  return inRow ? `:${ports[0]}–${ports.at(-1)}` : `:${ports.join(', :')}`
 }
 
 /** How many finished runs are listed before the rest fold into one line. */

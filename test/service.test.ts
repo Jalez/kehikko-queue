@@ -26,7 +26,8 @@ describe('the work.queue service', () => {
 
   test('a dev server goes in a leased slot through the lease line: the CLI quoted, the label and the command where the consumer puts them', () => {
     const queue = serviceDescriptor(WORK_QUEUE, workQueueFor('/Users/p/Library/Application Support/Kehikot/installed/x/bin/kehikot-queue'))!
-    expect(queue.lease).toBe("'/Users/p/Library/Application Support/Kehikot/installed/x/bin/kehikot-queue' lease dev --ttl 480 --label {label} -- sh -c {command}")
+    expect(queue.lease).toBe("'/Users/p/Library/Application Support/Kehikot/installed/x/bin/kehikot-queue' lease dev --ttl 480 --label {label} --ports {ports} {person} -- sh -c {command}")
+    expect(queue.personFlag).toBe('--person')
   })
 
   test('what it wants queued: whole test suites at 50% for 15 s, typechecks and builds at 80% for 10 s, installs never', () => {

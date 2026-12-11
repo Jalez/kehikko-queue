@@ -320,9 +320,12 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
       ttlMs: minutes * 60_000,
       asker: { via: 'cli', said: `${from || 'a shell'}, in ${cwd.value}`, token: place ? token : null, conversation: place?.conversation ?? null, address: place?.address ?? null, ...whoOf(body) },
       sessionPid,
+      /* 2.170.0: one lease with several ports, and a person's own press outside the agents' limit. */
+      ...(typeof body.ports === 'number' && Number.isInteger(body.ports) && body.ports >= 1 && body.ports <= 8 ? { ports: body.ports } : {}),
+      ...(body.person === true ? { person: true } : {}),
     })
     if (typeof taken === 'string') return refuse(409, taken)
-    return Response.json({ ok: true, id: taken.id, key: taken.key, port: taken.port, until: taken.until, dropped: env.dropped })
+    return Response.json({ ok: true, id: taken.id, key: taken.key, port: taken.port, ports: taken.ports ?? [taken.port], until: taken.until, dropped: env.dropped })
   }
   if (path === '/api/queue/lease/release' && request.method === 'POST') {
     const body = await jsonOf(request)
