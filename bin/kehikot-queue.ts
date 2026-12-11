@@ -69,16 +69,19 @@
  * When Kehikot restarts, Queue is away for a while. A Queue that is registered here and has run
  * before is waited for, up to KEHIKOT_QUEUE_PATIENCE seconds (20), before anything runs outside
  * it: a guard's rewrite is then queued as soon as Queue answers again, not run unguarded. Only
- * when it never answers does the command run here, and this says so. A run being followed when
+ * when it never answers does the command run here, and this says so; even then a few at a time, never
+ * every session at once (`outside`, `local-slots.ts`). A run being followed when
  * Queue goes away is found again wherever Queue comes back.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { cpus, homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { escaped, planOf } from './guard-plan.ts'
 import { refusalFor } from './waiting.ts'
+import { slotsRule, takeSlot } from './local-slots.ts'
+import { coresFor } from '../queue/kinds.ts'
 
 const ID = 'kehikot.queue'
 const TOKEN_HEADER = 'x-kehikot-queue-token'
@@ -163,6 +166,12 @@ export function patienceOf(env: Env = process.env): number {
 
 /** How many times a run cancelled by Queue restarting is asked for again before it runs here instead. */
 export const AGAIN_MOST = 3
+
+/**
+ * How long a run being followed waits for a Queue that went away before giving up on it: longer than Kehikot
+ * takes to update and restart (about 3 minutes, Jalez/kehikko#765), so an update does not drop a queued run.
+ */
+export const AWAY_MOST_MS = 10 * 60_000
 
 /** How often a Queue that is away is looked for again while it is waited for. */
 const LOOK_EVERY_MS = 1000
@@ -304,6 +313,21 @@ export function direct(argv: string[], why: string, inside = false): Promise<num
   })
 }
 
+/**
+ * Run it here, outside the queue, but never with every other session at once (Jalez/kehikko#765): it first takes
+ * a slot of the local semaphore (`local-slots.ts`), sized to the rule Queue starts runs by, and gives it back
+ * when it ends.
+ */
+export async function outside(argv: string[], why: string, kind: string | undefined, env: Env = process.env): Promise<number> {
+  const dir = queueDir(env)
+  const slot = await takeSlot(join(dir, 'local-slots'), coresFor(kind), slotsRule(dir, cpus().length), { say: SAY })
+  try {
+    return await direct(argv, why)
+  } finally {
+    slot.release()
+  }
+}
+
 /** What stops a waiting CLI: Ctrl-C at a terminal, a tool's timeout or a closed shell without one. */
 const STOPS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
@@ -373,11 +397,11 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
   }
   if (env.KEHIKOT_QUEUE_RUN) return direct(parsed.argv, `This is already inside queued run ${env.KEHIKOT_QUEUE_RUN}, so it does not wait behind it.`, true)
   const { known, token } = addresses(env)
-  if (!known) return direct(parsed.argv, 'Queue is not registered on this computer.')
-  if (!token) return direct(parsed.argv, 'Queue has not run on this computer yet (no token).')
+  if (!known) return outside(parsed.argv, 'Queue is not registered on this computer.', parsed.kind, env)
+  if (!token) return outside(parsed.argv, 'Queue has not run on this computer yet (no token).', parsed.kind, env)
   const patience = patienceOf(env)
   const url = await locate(env, patience)
-  if (!url) return direct(parsed.argv, patience ? `Queue is not running (nothing answered for ${Math.round(patience / 1000)} s; if Kehikot is restarting, it is taking longer).` : 'Queue is not running (nothing answered).')
+  if (!url) return outside(parsed.argv, patience ? `Queue is not running (nothing answered for ${Math.round(patience / 1000)} s; if Kehikot is restarting, it is taking longer).` : 'Queue is not running (nothing answered).', parsed.kind, env)
   const headers = { 'content-type': 'application/json', [TOKEN_HEADER]: token }
   /* A stop asked for while the run is being queued is held, and acted on as soon as its id is known. */
   let stopAsked = false
@@ -416,7 +440,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
     })
     answer = (await response.json()) as typeof answer
   } catch (error) {
-    return stopAsked ? 130 : direct(parsed.argv, `Queue did not take the run (${error instanceof Error ? error.message : String(error)}).`)
+    return stopAsked ? 130 : outside(parsed.argv, `Queue did not take the run (${error instanceof Error ? error.message : String(error)}).`, parsed.kind, env)
   }
   if (stopAsked && !(answer.ok && answer.id && answer.key)) return 130
   /* The folder is not ready: running it here would fail the same way. Say why, and stop. */
@@ -424,7 +448,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
     for (const line of (answer.error ?? 'Not queued: the folder is not ready.').split('\n')) SAY(line)
     return 1
   }
-  if (!answer.ok || !answer.id || !answer.key) return direct(parsed.argv, `Queue did not take the run: ${answer.error ?? 'no reason given'}.`)
+  if (!answer.ok || !answer.id || !answer.key) return outside(parsed.argv, `Queue did not take the run: ${answer.error ?? 'no reason given'}.`, parsed.kind, env)
   const { id, key } = answer
   if (answer.dropped?.length) SAY(`left out of its environment as secret-looking: ${answer.dropped.join(', ')} (pass --keep-env NAME to keep one).`)
   for (const line of answer.warn ?? []) SAY(line)
@@ -453,7 +477,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
   /* Cancelled because Queue restarted before it started (Kehikot updating): asked for again in the
      Queue that came back, keeping its turn behind what runs there, instead of running here around it.
      A few times at most; then it runs here, as before. */
-  const instead = (why: string) => (/restarted before/.test(why) && again < AGAIN_MOST ? (SAY(`Queue restarted before ${id} started; asking for it again.`), queued(parsed, env, cwd, again + 1)) : direct(parsed.argv, why))
+  const instead = (why: string) => (/restarted before/.test(why) && again < AGAIN_MOST ? (SAY(`Queue restarted before ${id} started; asking for it again.`), queued(parsed, env, cwd, again + 1)) : outside(parsed.argv, why, parsed.kind, env))
   return follow(url, token, id, { expect: parsed.expect, instead, find: () => locate(env, 0, null) })
 }
 
@@ -530,8 +554,8 @@ export async function follow(start: string, token: string, id: string, options: 
       /* The module went away mid-wait (an update restarts it): a running run carries on in its own group. */
     }
     lostSince ??= Date.now()
-    if (Date.now() - lostSince > 120_000) {
-      SAY(`Queue has not answered for two minutes; ${id} may still be running there.`)
+    if (Date.now() - lostSince > AWAY_MOST_MS) {
+      SAY(`Queue has not answered for ${Math.round(AWAY_MOST_MS / 60_000)} minutes, so this stops waiting. Queue keeps ${id}: if it had not started, Queue cancels it when it is back (nobody waits for it any more) and tells the session that asked; if it was running, it goes on there.`)
       return 75
     }
     await new Promise((done) => setTimeout(done, 2000))

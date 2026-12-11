@@ -569,6 +569,9 @@ export class Queue {
         Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why: 'The command that asked for it stopped waiting before it started.' })
         this.#env.delete(run.id)
         this.#changed(run)
+        /* Dropped for good: the session that asked is told (`ended`, a report kept until it can be delivered), as for
+           any other run that ended with nobody waiting on it. */
+        this.#told(run)
       }
     }
     for (const run of this.#running()) {
