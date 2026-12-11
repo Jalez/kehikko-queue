@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { loginEnv, withLogin } from './bin/tool-env.ts'
 
 import { DOOR_PLACE_SAYS, LIMITS, manifestSchema, placeDefaults, type DoorPlace, type Manifest } from 'kehikot-module-protocol'
 import {
@@ -105,6 +106,8 @@ export function queue(): Queue {
       return said.data.outcome === 'unknown' ? (said.data.why || 'Kehikot holds no such restart any more.') : null
     },
     restoreEnv: restoreEnvOf,
+    /* An agent's run, given the login-shell environment: its log says when that could not be read (#793). */
+    envNote: (run) => (run.asker.via === 'mcp' ? loginEnv(process.env).why : null),
   })
   return held
 }
@@ -382,7 +385,8 @@ export function mcpAsker(place: DoorPlace | null, token: string | null): Asker {
  * shell adds the person's PATH.
  */
 export function agentEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
-  const made = runEnv(personEnv(env), [], true)
+  /* The person's login-shell environment over this module's own (#793): what their terminal would find, mise's shims included. */
+  const made = runEnv(personEnv(withLogin(env, loginEnv(env))), [], true)
   return 'env' in made ? made.env : {}
 }
 

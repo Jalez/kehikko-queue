@@ -46,6 +46,10 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   its line and on this page. Opening one from the Inbox shows that run here, with its output open.
 - **Run results for other modules.** Each project's runs are published as the protocol's run results
   (2.27.0), so a module showing a change can show whether its checks pass, without either naming the other.
+- **Your tools, as your terminal finds them.** A run gets your login shell's environment (read once, and again
+  when a shell startup file changed), and runs through `mise exec --` where the project pins its tool versions
+  (mise.toml or .tool-versions). A program not found, or vitest run without Node, is said with the tool
+  and the PATH it ran with.
 - **Pass or fail is the command's own.** The command runs as given, in the folder it was asked in,
   with the caller's environment less anything that looks like a secret, and its exit code passes
   through unchanged.
