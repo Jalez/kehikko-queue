@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { DOOR_PLACE_SAYS, LIMITS, manifestSchema, placeDefaults, type DoorPlace, type Manifest } from 'kehikot-module-protocol'
 import {
   askHost,
@@ -175,7 +177,7 @@ export async function notify(token: string, body: string, ask: typeof askHost = 
 }
 
 /** The reports of this process: held for a while, taken back when read, gathered per session (`queue/reports.ts`). */
-export const reports = new Reports({ send: (token, body) => notify(token, body) }, noticeFor)
+export const reports = new Reports({ send: (token, body) => notify(token, body), file: join(DIR, 'reports.json') }, noticeFor)
 
 /** The page's streams: the queue, and one run's output (`live.ts`). In `vite.config.ts` and `serve.ts` both. */
 export const stream = makeStream(
