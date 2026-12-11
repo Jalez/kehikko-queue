@@ -4,7 +4,6 @@ import type { SpacesRunsResult } from 'kehikot-module-protocol'
 import { useNews } from 'kehikot-module-protocol/client/react'
 
 import { Button } from '@/components/ui/button'
-import { SpaceRunsChart } from '@/components/glance'
 import { countSaid, runSaid, spaceRunsCarried, spaceRunsKept, spaceRunsOf, spaceRunsPoint, spaceRunsStamp, unqueueSaid, waitingSaid, type SpaceRunsPoint } from '@/space-runs'
 import type { Host } from '@/wire/use-kehikot'
 
@@ -58,16 +57,15 @@ export async function unqueue(request: Host['request'], id: string): Promise<str
 
 /**
  * The section: the runs at work (space, title, conversation, since) and the starts waiting (place, title, why, since)
- * with Cancel on each, under the chart of them over time (`SpaceRunsChart`). Nothing at all when nothing runs, waits
- * or did in the chart's window. Text only: a title or a name is never a link.
+ * with Cancel on each. Their chart over time is the third tile of the glance row (`Glance`), not here. Nothing at
+ * all when nothing runs, waits or did in the chart's window. Text only: a title or a name is never a link.
  */
-export function SpaceRuns({ runs, points = [], compact, width, onCancel }: { runs: SpacesRunsResult | null; points?: readonly SpaceRunsPoint[]; compact: boolean; width?: number; onCancel: (id: string) => void }) {
+export function SpaceRuns({ runs, points = [], compact, onCancel }: { runs: SpacesRunsResult | null; points?: readonly SpaceRunsPoint[]; compact: boolean; onCancel: (id: string) => void }) {
   const lately = points.some((one) => one.atWork > 0 || one.waiting > 0)
   if (!runs || (!runs.runs.length && !runs.waiting.length && !lately)) return null
   return (
     <section aria-label="Space runs" className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`} data-testid="space-runs">
       <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Space runs{runs.runs.length || runs.waiting.length ? ` (${countSaid(runs)})` : ' (none now)'}</h2>
-      {points.length > 1 ? <SpaceRunsChart points={points} width={width} /> : null}
       <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>
         {runs.runs.map((run) => {
           const said = runSaid(run)

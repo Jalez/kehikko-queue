@@ -26,7 +26,8 @@ async function answer(route) {
   return route.fulfill({ path: file })
 }
 
-const WIDTHS = [380, 280, 200]
+/* 640: wide enough for the three charts side by side. */
+const WIDTHS = [640, 380, 280, 200]
 const THEMES = ['light', 'dark']
 const CASES = [
   /* The CPU chart is drawn at once; Space runs and its chart once the last of its reads on news is answered. */

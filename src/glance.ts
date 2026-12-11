@@ -240,9 +240,12 @@ export interface TileLayout {
   compact: boolean
 }
 
-export function tileLayout(width: number | null): TileLayout {
+/** From this row width up, three tiles stand side by side (a third tile wraps under the two below it). */
+export const THREE_FROM = 540
+
+export function tileLayout(width: number | null, count = 2): TileLayout {
   if (width === null || width <= 0) return { columns: 1, tile: null, axes: false, plot: SPARK_HEIGHT, compact: true }
-  const columns = width < 360 ? 1 : 2
+  const columns = Math.min(count, width < 360 ? 1 : width < THREE_FROM ? 2 : 3)
   const tile = Math.floor((width - DIVIDER * (columns - 1)) / columns)
   const axes = tile >= AXES_FROM
   return { columns, tile, axes, plot: axes ? AXES_HEIGHT : SPARK_HEIGHT, compact: columns === 1 }

@@ -39,7 +39,7 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   start waiting for one of your limits (its place in line, title, why, such as "at-work limit full ·
   7 of 7", and since when), with Cancel. It is read again only when Kehikot says spaces changed, never
   on a clock, and Cancel is sent only when you press it. Nothing is shown when nothing runs or waits,
-  or from a Kehikot too old to answer. Above the list, a chart of them over time: at work (the area) and waiting (the dashed line) over the Whole computer chart's five minutes, with the at-work limit as a dashed rule. A point is recorded at each read and carried forward at the CPU sampler's tick while that runs; the chart has no clock of its own.
+  or from a Kehikot too old to answer. Their chart over time is the third tile of the row at the top, beside Waiting and Whole computer (three across when wide, two with it under them, one per row narrow): at work (the area) and waiting (the dashed line) over the Whole computer chart's five minutes, with the at-work limit as a dashed rule. A point is recorded at each read and carried forward at the CPU sampler's tick while that runs; the chart has no clock of its own.
 - **The Inbox, quietly.** Every run of the last day is in Kehikot's Inbox under its project and the
   place it was asked from, as low-priority news: waiting and running runs are working, and a run that
   ended is done, passed or failed. No result ever asks for your attention; whether it passed is in
