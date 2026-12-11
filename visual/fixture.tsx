@@ -90,8 +90,16 @@ const api: Api = {
   release: async () => overview,
 }
 
+/* Two projects, as the host answers `everywhere` (protocol 2.168.0): each with its own at-work limit. */
+const ALPHA = 'project-alpha'
+const BETA = 'project-beta'
+const PROJECTS = [
+  { id: ALPHA, name: 'Thesis', limits: { atWork: 4, startsAnHour: 20, depth: 3, queued: 10 } },
+  { id: BETA, name: 'Website', limits: { atWork: 3, startsAnHour: 20, depth: 3, queued: 10 } },
+]
+
 const spaceRuns = spacesRunsResult.parse({
-  runs: [{ id: 'r1', space: ['auth', 'login'], title: 'Login form', module: 'kehikot.claude', session: '9186314e-8c95', since: new Date(NOW - 12 * 60_000).toISOString(), by: { module: null } }],
+  runs: [{ id: 'r1', space: ['auth', 'login'], title: 'Login form', module: 'kehikot.claude', session: '9186314e-8c95', since: new Date(NOW - 12 * 60_000).toISOString(), by: { module: null }, project: ALPHA }],
   waiting: [
     {
       id: 'w1',
@@ -102,9 +110,11 @@ const spaceRuns = spacesRunsResult.parse({
       since: new Date(NOW - 3 * 60_000).toISOString(),
       waits: { limit: 'at-work', count: 7, of: 7 },
       by: { module: 'kehikot.claude', session: 's2', space: ['auth'], name: 'Claude Code' },
+      project: BETA,
     },
   ],
   limits: { atWork: 7, startsAnHour: 20, depth: 3, queued: 10 },
+  projects: PROJECTS,
 })
 
 /* At work and waiting at each read, oldest first; the last is the list's own answer (one at work, one waiting). */
@@ -118,9 +128,10 @@ function answerNow() {
   if (k === STEPS.length - 1) return spaceRuns
   const [work, wait] = STEPS[k]!
   return spacesRunsResult.parse({
-    runs: Array.from({ length: work }, (_, i) => ({ ...spaceRuns.runs[0], id: `r${i}` })),
+    runs: Array.from({ length: work }, (_, i) => ({ ...spaceRuns.runs[0], id: `r${i}`, project: i % 2 ? BETA : ALPHA })),
     waiting: Array.from({ length: wait }, (_, i) => ({ ...spaceRuns.waiting[0], id: `w${i}`, place: i + 1 })),
     limits: spaceRuns.limits,
+    projects: PROJECTS,
   })
 }
 

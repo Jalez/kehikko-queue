@@ -1,18 +1,34 @@
-import { CONTENT_SPACES, newsStamp, spacesRunsResult, spacesUnqueueResult, type SpaceRun, type SpaceRunWaits, type SpacesRunsResult, type SpaceWaiting } from 'kehikot-module-protocol'
+import { CONTENT_SPACES, CONTENT_SPACES_EVERYWHERE, newsStamp, spacesRunsResult, spacesUnqueueResult, type SpaceRun, type SpaceRunWaits, type SpacesRunsResult, type SpaceWaiting } from 'kehikot-module-protocol'
 import { KEPT_MS } from '../queue/busy.ts'
 import { clock, type Tip } from './glance.ts'
 
 /**
- * Space runs (protocol 2.161.0): the runs that the open project's spaces started, at work and waiting for one of the
- * person's limits, as the host's orchestration holds them. Pure: the page draws it, the tests read it.
+ * Space runs (protocol 2.161.0): the runs that spaces started, at work and waiting for one of the person's limits, as
+ * the host's orchestration holds them, in EVERY project the host knows (protocol 2.168.0, `everywhere`), as the other
+ * charts of the row are the whole computer's. Each run says its project; limits are a project's own, so the chart draws
+ * no limit line and its tooltip says each project's. Pure: the page draws it, the tests read it.
  *
  * The host is the one writer of these runs, their queues and limits; Queue only reads them (`spaces.runs`, filed under
  * `spaces:read`) and re-reads when the host's news on `CONTENT_SPACES` moves — never on a clock. Cancelling a waiting
  * start (`spaces.unqueue`) is the person's alone: sent on their press, never by an agent, never on its own.
  */
 
-/** The news a Space runs read follows: the host moves it whenever a start is queued, started, cancelled or refused, a run ends, or a limit changes. */
-export const SPACE_RUNS_TOPICS = [CONTENT_SPACES] as const
+/**
+ * The news a Space runs read follows: `CONTENT_SPACES_EVERYWHERE`, which the host moves whichever project is open when
+ * any project's runs change (2.168.0); and `CONTENT_SPACES`, the open project's, which is all a host before 2.168.0 says.
+ */
+export const SPACE_RUNS_TOPICS = [CONTENT_SPACES_EVERYWHERE, CONTENT_SPACES] as const
+
+/** What Queue asks: every project at once. A host before 2.168.0 answers the open project's (no `projects`). */
+export const SPACE_RUNS_ASKED = { everywhere: true } as const
+
+/** Each project's name by its id, from a machine-wide answer; empty from one project's. */
+export function projectNames(runs: SpacesRunsResult): Map<string, string> {
+  return new Map((runs.projects ?? []).map((one) => [one.id, one.name || one.id]))
+}
+
+/** "Alpha · " before a line of a run of project `id`, when the answer names projects. */
+const inProject = (names: ReadonlyMap<string, string>, id: string | undefined): string => (id && names.has(id) ? `${names.get(id)} · ` : '')
 
 /** The print of that news in a context: a new print is a reason to read again. */
 export function spaceRunsStamp(context: Parameters<typeof newsStamp>[0]): string {
@@ -62,18 +78,18 @@ export function bySaid(by: SpaceRun['by']): string {
   return by.space ? `${name} in ${pathSaid(by.space)}` : name
 }
 
-/** One run at work, as a line: what, in which conversation, since when. */
-export function runSaid(run: SpaceRun): { title: string; detail: string } {
-  return { title: run.title || pathSaid(run.space), detail: `${pathSaid(run.space)} · ${conversationSaid(run)} · since ${clockOf(run.since)}` }
+/** One run at work, as a line: what, in which project and conversation, since when. */
+export function runSaid(run: SpaceRun, names: ReadonlyMap<string, string> = new Map()): { title: string; detail: string } {
+  return { title: run.title || pathSaid(run.space), detail: `${inProject(names, run.project)}${pathSaid(run.space)} · ${conversationSaid(run)} · since ${clockOf(run.since)}` }
 }
 
 /** One start waiting, as a line: its place in its queue, what, why, since when. */
-export function waitingSaid(one: SpaceWaiting): { place: string; title: string; why: string; detail: string } {
+export function waitingSaid(one: SpaceWaiting, names: ReadonlyMap<string, string> = new Map()): { place: string; title: string; why: string; detail: string } {
   return {
     place: `#${one.place}`,
     title: one.title || pathSaid(one.space),
     why: waitsSaid(one.waits),
-    detail: `${pathSaid(one.space)} · queued by ${bySaid(one.by)} · since ${clockOf(one.since)}`,
+    detail: `${inProject(names, one.project)}${pathSaid(one.space)} · queued by ${bySaid(one.by)} · since ${clockOf(one.since)}`,
   }
 }
 
@@ -92,19 +108,25 @@ export function unqueueSaid(answer: unknown): string | null {
 /* ---- the chart: space runs over time ---- */
 
 /**
- * One point of the Space runs chart: how many runs were at work and how many starts waited at `at`, and the
- * at-work limit then. A point is recorded each time `spaces.runs` is read (which is only on the host's news),
+ * One point of the Space runs chart: how many runs were at work and how many starts waited at `at`, in every project,
+ * and each project's own at work against its at-work limit then (the tooltip's). A point is recorded each time `spaces.runs` is read (which is only on the host's news),
  * and carried forward at the CPU sampler's tick while that already runs: the chart has no clock of its own.
  */
 export interface SpaceRunsPoint {
   at: number
   atWork: number
   waiting: number
-  limit: number
+  /** Each project with runs or waiting starts: its name, at work in it, and its own at-work limit. */
+  projects: Array<{ name: string; atWork: number; limit: number }>
 }
 
 export function spaceRunsPoint(runs: SpacesRunsResult, at: number): SpaceRunsPoint {
-  return { at, atWork: runs.runs.length, waiting: runs.waiting.length, limit: runs.limits.atWork }
+  const projects = runs.projects
+    ? runs.projects.map((one) => ({ name: one.name || one.id, atWork: runs.runs.filter((run) => run.project === one.id).length, limit: one.limits.atWork }))
+    : runs.runs.length || runs.waiting.length
+      ? [{ name: 'This project', atWork: runs.runs.length, limit: runs.limits.atWork }]
+      : []
+  return { at, atWork: runs.runs.length, waiting: runs.waiting.length, projects }
 }
 
 /** `points` with `point` added: oldest first, never two at one time, nothing older than the CPU chart's window (`KEPT_MS`). */
@@ -124,10 +146,16 @@ export function spaceRunsChartSaid(points: readonly SpaceRunsPoint[]): string {
   const last = points.at(-1)
   if (!last) return 'No space runs read yet.'
   const most = (key: 'atWork' | 'waiting') => Math.max(...points.map((one) => one[key]))
-  return `Space runs: ${last.atWork} at work and ${last.waiting} waiting now, of ${last.limit} at once. Over the last ${Math.round(KEPT_MS / 60_000)} minutes, at most ${most('atWork')} at work and ${most('waiting')} waiting.`
+  const places = last.projects.length === 1 ? ' in 1 project' : last.projects.length > 1 ? ` across ${last.projects.length} projects` : ''
+  return `Space runs: ${last.atWork} at work and ${last.waiting} waiting now${places}${last.projects.length ? ` (${limitsSaid(last)})` : ''}. Over the last ${Math.round(KEPT_MS / 60_000)} minutes, at most ${most('atWork')} at work and ${most('waiting')} waiting.`
 }
 
-/** A point's tooltip: at work against the limit, the waiting, and the time. */
+/** Each project's at work against its own limit: "Alpha 2 of 3 · Beta 1 of 2". */
+export function limitsSaid(point: Pick<SpaceRunsPoint, 'projects'>): string {
+  return point.projects.map((one) => `${one.name} ${one.atWork} of ${one.limit}`).join(' · ')
+}
+
+/** A point's tooltip: at work and waiting in all, each project against its own limit, and the time. */
 export function spaceRunsTip(point: SpaceRunsPoint): Tip {
-  return { value: `${point.atWork} of ${point.limit} at work`, detail: point.waiting ? `${point.waiting} waiting` : 'none waiting', note: clock(point.at) }
+  return { value: `${point.atWork} at work · ${point.waiting ? `${point.waiting} waiting` : 'none waiting'}`, detail: limitsSaid(point), note: clock(point.at) }
 }
