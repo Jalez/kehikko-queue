@@ -81,6 +81,7 @@ import { basename, dirname, join } from 'node:path'
 import { escaped, planOf } from './guard-plan.ts'
 import { refusalFor } from './waiting.ts'
 import { slotsRule, takeSlot } from './local-slots.ts'
+import { loginEnv, missingToolSaid, withLogin, withTools } from './tool-env.ts'
 import { coresFor } from '../queue/kinds.ts'
 
 const ID = 'kehikot.queue'
@@ -301,15 +302,26 @@ export function parse(args: string[], env: Env = process.env): Parsed | string {
 }
 
 /** Run the command here, now, as if the queue were not there, and exit with its code. */
-export function direct(argv: string[], why: string, inside = false): Promise<number> {
+export function direct(argv: string[], why: string, inside = false, env: Env = process.env): Promise<number> {
   SAY(inside ? `${why} Running it here, now.` : `${why} Running it here, now, outside the queue.`)
+  /* As Queue runs it (#793): the person's login-shell environment, and the project's pinned tools through mise. */
+  const login = loginEnv(env)
+  if (login.why) SAY(login.why.replace("Queue's own", "this shell's"))
+  const runEnv = withLogin(env, login)
+  const tools = withTools(argv, process.cwd(), runEnv)
+  if (tools.said) SAY(tools.said)
+  const missing = (code: number) => {
+    const said = missingToolSaid(code, '', argv, runEnv.PATH ?? '')
+    if (said) SAY(said)
+    return code
+  }
   return new Promise((done) => {
-    const child = spawn(argv[0]!, argv.slice(1), { stdio: 'inherit' })
+    const child = spawn(tools.argv[0]!, tools.argv.slice(1), { stdio: 'inherit', env: runEnv as NodeJS.ProcessEnv })
     child.on('error', (error) => {
       SAY(`could not run ${argv[0]}: ${error.message}`)
-      done(127)
+      done(missing(127))
     })
-    child.on('exit', (code, signal) => done(code ?? 128 + signalNumber(signal)))
+    child.on('exit', (code, signal) => done(missing(code ?? 128 + signalNumber(signal))))
   })
 }
 

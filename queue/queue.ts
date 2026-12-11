@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { LIMITS, type RunResult } from 'kehikot-module-protocol'
@@ -13,6 +13,7 @@ import type { Expect } from './expect.ts'
 import { FAST_MS, signatureOf } from './preflight.ts'
 import { IDLE_MS, idleSince, look, QUIET_SHOWN_MS, SAMPLE_EVERY_MS, type Sampler, type Watch } from './idle.ts'
 import { psSampler } from './idle-ps.ts'
+import { missingToolSaid, withTools } from '../bin/tool-env.ts'
 
 /**
  * The queue: every run asked for on this computer, from any session, in one list. It starts each
@@ -185,6 +186,11 @@ export interface QueueOptions {
    */
   restoreEnv?(run: Run): Record<string, string> | null
   /**
+   * A line for a run's log before it starts, about the environment it was given (Jalez/kehikko#793): that the person's
+   * login-shell environment could not be read, so it runs with this module's own. Null: nothing to say.
+   */
+  envNote?(run: Run): string | null
+  /**
    * Told once when a run ends, however it ended, with whether anyone was waiting on it at that moment
    * (`watch`: a `queue_wait`, a CLI following it). Not told for a run its own asker cancelled.
    */
@@ -235,6 +241,8 @@ export const LOST_WHY = 'Its process ended without reporting, so the queue let g
 export class Queue {
   readonly #runs = new Map<string, Run>()
   readonly #env = new Map<string, Record<string, string>>()
+  /** The PATH each running run was started with: what a failure that was the environment names (`missingToolSaid`). */
+  readonly #paths = new Map<string, string>()
   readonly #waiters = new Set<() => void>()
   /** How many are waiting on each run now (`watch`). */
   readonly #watched = new Map<string, number>()
@@ -677,7 +685,13 @@ export class Queue {
     try {
       if (!existsSync(run.cwd)) throw new Error(`${run.cwd} is not there any more.`)
       /* KEHIKOT_QUEUE_RUN: a `kehikot-queue run` inside this run runs at once instead of queueing behind it. */
-      const started = this.#spawner.start({ argv: run.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log: logFile(logsDir(this.options.dir), run.id), exit: exitFile(exitDir(this.options.dir), run.id) })
+      /* The project's pinned tools (`mise exec --`), and what the run's log is told of its environment first (#793). */
+      const tools = withTools(run.argv, run.cwd, env)
+      const log = logFile(logsDir(this.options.dir), run.id)
+      const notes = [this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
+      if (notes.length) appendFileSync(log, notes.map((one) => `kehikot-queue: ${one}\n`).join(''), { mode: 0o600 })
+      this.#paths.set(run.id, env.PATH ?? '')
+      const started = this.#spawner.start({ argv: tools.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
       run.state = 'running'
       run.pid = started.pid
       if (started.group) run.group = true
@@ -706,8 +720,13 @@ export class Queue {
     run.finishedAt = at ?? this.#clock()
     run.pid = run.pid ?? null
     capLog(logFile(logsDir(this.options.dir), run.id))
+    /* A program not found, or the wrong runtime: the environment, not the work, named with the PATH it ran with (#793). */
+    const path = this.#paths.get(run.id)
+    this.#paths.delete(run.id)
+    const missing = why === null && path !== undefined ? missingToolSaid(code, this.tail(run.id, 60), run.argv, path) : null
+    if (missing) run.why = missing
     /* A run that failed at once usually says why in its first lines: a fault in the folder, not the work (issue #28). */
-    if (code !== 0 && why === null && run.startedAt !== null && run.finishedAt - run.startedAt <= FAST_MS) {
+    else if (code !== 0 && why === null && run.startedAt !== null && run.finishedAt - run.startedAt <= FAST_MS) {
       const said = signatureOf(this.tail(run.id, 60))
       if (said) run.why = `It failed ${Math.max(0, Math.round((run.finishedAt - run.startedAt) / 1000))} s after it started, which looks like the folder, not the work: ${said}`
     }

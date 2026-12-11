@@ -17,6 +17,8 @@ process.env.KEHIKOT_QUEUE_DIR = join(SCRATCH, 'queue')
 process.env.KEHIKOT_MODULES_DIR = join(SCRATCH, 'modules')
 process.env.KEHIKOT_ORIGINS = 'http://127.0.0.1:9'
 process.env.KEHIKOT_ORIGIN = 'http://127.0.0.1:9'
+/* Never the person's own login shell (bin/tool-env.ts): a test that wants one gives a fake. */
+process.env.KEHIKOT_QUEUE_LOGIN_ENV = 'off'
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
 /* A document for the tests that render one; the pure tests do not care. Bun's own fetch, Request,
