@@ -45,7 +45,10 @@ export function workQueueFor(cli: string): WorkQueue {
      * for up to eight hours, with the consumer's words as its label. The port is in `PORT`; ending the line releases it.
      */
     lease: `${run} lease dev --ttl 480 --label {label} --ports {ports} {person} -- sh -c {command}`,
-    /* A module's lease the person pressed for (Try it's Try): theirs, shown so, never held to the agents' limit (2.170.0). */
+    /*
+     * A module's lease the person pressed for (Try it's Try): theirs, shown so, never held to the agents' limit
+     * (2.170.0). Followed by the host's pass for that press, which Queue asks the host about before believing it.
+     */
     personFlag: '--person',
   })
 }

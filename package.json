@@ -23,7 +23,7 @@
     "@radix-ui/react-slot": "^1.3.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#d42f828f29843a153717f28a67f42c080c0ffe5c",
+    "kehikot-module-protocol": "git+https://github.com/Jalez/kehikko-protocol.git#dc3c3f521d5e86859c55e4ffd21e1c301123ac61",
     "lucide-react": "^1.33.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",

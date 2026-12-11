@@ -684,8 +684,11 @@ export interface LeaseParsed {
   argv: string[]
   /** 2.170.0: how many ports the one lease holds (`--ports`), 1 when not said. */
   ports?: number
-  /** 2.170.0: the lease is a person's own press (`--person`): shown as theirs, not held to the agents' limit. */
-  person?: boolean
+  /**
+   * 2.170.0: the host's pass for the person's own press (`--person <pass>`): the lease is theirs, not held to the agents'
+   * limit, once Queue has asked the host that the pass is real. A flag without a pass Kehikot vouches for is refused.
+   */
+  person?: string
 }
 
 /** 2.170.0: what a lease's command is told of its ports: `PORT` the first, `PORTS` all, `PORT_1` … `PORT_<n>`. */
@@ -719,7 +722,11 @@ export function parseLease(args: string[], env: Env = process.env): LeaseParsed 
       const count = Number(value())
       if (!Number.isInteger(count) || count < 1 || count > 8) return '--ports is how many ports the one lease holds, 1 to 8: --ports 3.'
       out.ports = count
-    } else if (arg === '--person') out.person = true
+    } else if (arg === '--person') {
+      const pass = value()
+      if (!pass || !/^[A-Za-z0-9_-]{24,64}$/.test(pass)) return '--person takes the pass Kehikot gave for your own press: --person <pass>. A flag alone proves nothing.'
+      out.person = pass
+    }
     else return `I do not know ${arg}. Put the command after --.`
   }
   if (!out.argv.length) return 'Put the dev server\'s command after --: kehikot-queue lease dev --port-range 5280-5299 -- bun run dev'
@@ -776,7 +783,7 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
         label: parsed.label ?? autoLabel(parsed.argv, cwd),
         range: parsed.range,
         ...(parsed.ports && parsed.ports > 1 ? { ports: parsed.ports } : {}),
-        ...(parsed.person ? { person: true } : {}),
+        ...(parsed.person ? { person: true, personPass: parsed.person } : {}),
         ttlMinutes: parsed.ttl,
         session: parsed.session,
         agent: parsed.agent,

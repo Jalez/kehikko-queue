@@ -1,4 +1,5 @@
-import { hostPlace, sameTicket, sayingListChanged, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import { hostPlace, sameTicket, sayingListChanged, vouchPressPass, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import type { PressPassResult } from 'kehikot-module-protocol'
 
 import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './asks.ts'
 import { runEnv } from './env.ts'
@@ -41,6 +42,10 @@ const BODY_MOST = 1024 * 1024
 
 const refuse = (status: number, error: string) => Response.json({ ok: false, error }, { status })
 
+/** What a lease asked as the person's, without a pass the host vouches for, is told. */
+export const PERSON_REFUSED =
+  'A dev server is yours only with the pass Kehikot gives for your own press of a button; this lease had none Kehikot vouches for, so it was not taken. An agent leases with queue_lease, within the dev servers agents may lease.'
+
 export interface CliDoorOptions {
   queue(): Queue
   token(): string
@@ -50,6 +55,11 @@ export interface CliDoorOptions {
   ask?: () => HostHasProjectOptions
   /** How often a follow looks again, in ms. */
   everyMs?: number
+  /**
+   * Whether a pass is the host's for the person's own press (protocol 2.170.0, `vouchPressPass`): what makes a lease
+   * the person's. Tests pass their own.
+   */
+  vouchPress?: (pass: string) => Promise<PressPassResult | null>
   /**
    * The MCP door: every call to `/mcp` is answered through it here (`mcpCall`), a `queue_wait` as a stream: `tick` is told
    * how the run stands every so often, and throws once the caller has gone, which ends the wait.
@@ -310,6 +320,18 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
     const place = token ? await hostPlace(token, options.ask?.() ?? {}) : null
     const from = typeof body.from === 'string' ? body.from.trim().slice(0, 80) : ''
     const sessionPid = typeof body.sessionPid === 'number' && Number.isInteger(body.sessionPid) && body.sessionPid > 1 ? body.sessionPid : null
+    /*
+     * The person's own lease only with the host's pass for their press (2.170.0): a flag is a claim any agent's shell can
+     * type, so a lease asked as the person's without a pass the host vouches for is refused in words, never taken as an
+     * agent's either: the caller meant something else.
+     */
+    let person = false
+    if (body.person !== undefined && body.person !== false) {
+      const pass = typeof body.personPass === 'string' ? body.personPass : typeof body.person === 'string' ? body.person : ''
+      const vouched = pass ? await (options.vouchPress ?? ((one: string) => vouchPressPass(one)))(pass) : null
+      if (!vouched?.person) return refuse(403, PERSON_REFUSED)
+      person = true
+    }
     const taken = await leases.take({
       argv: argv.value,
       cwd: cwd.value,
@@ -322,7 +344,7 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
       sessionPid,
       /* 2.170.0: one lease with several ports, and a person's own press outside the agents' limit. */
       ...(typeof body.ports === 'number' && Number.isInteger(body.ports) && body.ports >= 1 && body.ports <= 8 ? { ports: body.ports } : {}),
-      ...(body.person === true ? { person: true } : {}),
+      ...(person ? { person: true } : {}),
     })
     if (typeof taken === 'string') return refuse(409, taken)
     return Response.json({ ok: true, id: taken.id, key: taken.key, port: taken.port, ports: taken.ports ?? [taken.port], until: taken.until, dropped: env.dropped })
