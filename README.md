@@ -34,8 +34,8 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   buttons and its output; roomier still, the session and epic it came from, the change or issue it is
   for, how long it waited and ran, and the machine's limits in words. It follows the container's own
   size, not the window's.
-- **Space runs.** With a project open, the runs its spaces started, as Kehikot holds them (protocol
-  2.161.0, `spaces.runs`): each one at work (its title, space, conversation and since when) and each
+- **Space runs.** The runs spaces started in every project Kehikot knows, as it holds them (protocol
+  2.168.0, `spaces.runs { everywhere: true }`; an older Kehikot gives the open project's), each labelled with its project: each one at work (its title, space, conversation and since when) and each
   start waiting for one of your limits (its place in line, title, why, such as "at-work limit full ·
   7 of 7", and since when), with Cancel. It is read again only when Kehikot says spaces changed, never
   on a clock, and Cancel is sent only when you press it. Nothing is shown when nothing runs or waits,

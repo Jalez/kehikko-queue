@@ -123,7 +123,6 @@ function AreaPlot<T extends { at: number }>({
   active,
   top,
   step = false,
-  limit,
   format,
 }: {
   data: readonly T[]
@@ -135,8 +134,6 @@ function AreaPlot<T extends { at: number }>({
   active: number | null
   top: number
   step?: boolean
-  /** A limit drawn as a dashed line across the plot (the at-work limit). */
-  limit?: number
   format: (value: number) => string
 }) {
   const first = data[0]?.at ?? 0
@@ -148,7 +145,6 @@ function AreaPlot<T extends { at: number }>({
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
         <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, top]} ticks={[0, top]} tickFormatter={format} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} allowDecimals={false} />
         <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
-        {limit !== undefined ? <ReferenceLine y={limit} stroke="var(--muted-foreground)" strokeDasharray="4 3" ifOverflow="extendDomain" /> : null}
         {on ? <ReferenceLine x={on.at} stroke="var(--muted-foreground)" strokeDasharray="2 2" /> : null}
         <Area dataKey={String(dataKey)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${dataKey})`} fill={`var(--color-${dataKey})`} fillOpacity={0.25} strokeWidth={2} isAnimationActive={false} />
         {also ? <Area dataKey={String(also)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${also})`} fill="none" strokeWidth={1.5} strokeDasharray="4 2" isAnimationActive={false} /> : null}
@@ -189,19 +185,19 @@ function Tile({ layout, title, label, value, sub, subTone, wraps = false, classN
 const SPACE_RUNS: ChartConfig = { atWork: { label: 'At work', color: 'var(--chart-pass)' }, waiting: { label: 'Waiting', color: 'var(--chart-queue)' } }
 
 /**
- * Space runs over time, the third tile of the glance row: how many runs the project's spaces had at work (the area)
- * and how many starts waited (the dashed line) over the same window as the Whole computer chart, with the at-work
- * limit as a dashed rule. Its points come only from reads on the host's news and the CPU sampler's tick
+ * Space runs over time, the third tile of the glance row: how many runs spaces had at work in every project (the area)
+ * and how many starts waited (the dashed line) over the same window as the Whole computer chart, machine-wide as the
+ * other two. No limit line: a limit is a project's own, so the tooltip says each project's (`limitsSaid`). Its points come only from reads on the host's news and the CPU sampler's tick
  * (`useSpaceRuns`): it has no clock of its own. Three across from 540 px; with two across it takes the whole row
  * under them; one per row narrower, a compact row under 360 px and a sparkline under 260 px.
  */
 function SpaceRunsTile({ layout, points }: { layout: TileLayout; points: readonly SpaceRunsPoint[] }) {
   const last = points.at(-1)!
-  const top = niceTop(Math.max(1, last.limit, ...points.map((one) => Math.max(one.atWork, one.waiting))))
+  const top = niceTop(Math.max(1, ...points.map((one) => Math.max(one.atWork, one.waiting))))
   return (
-    <Tile layout={layout} className="@min-[360px]:col-span-2 @min-[540px]:col-span-1" title="Space runs" label="Space runs over time" value={`${last.atWork} of ${last.limit}`} sub={`at work · ${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
+    <Tile layout={layout} className="@min-[360px]:col-span-2 @min-[540px]:col-span-1" title="Space runs" label="Space runs over time" value={`${last.atWork} at work`} sub={`${last.waiting ? `${last.waiting} waiting` : 'none waiting'}${last.projects.length > 1 ? ` · ${last.projects.length} projects` : ''} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
       <Plot said={spaceRunsChartSaid(points)} count={points.length} kind="line" height={layout.plot} tip={(i) => spaceRunsTip(points[i]!)} testId="tile-space-runs">
-        {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step limit={last.limit} format={(v) => String(v)} />}
+        {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step format={(v) => String(v)} />}
       </Plot>
     </Tile>
   )
