@@ -3,7 +3,7 @@ import { Area, AreaChart, CartesianGrid, Line, ReferenceDot, ReferenceLine, XAxi
 
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
-import { AXES_FROM, CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
+import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
 import { useBox } from '@/use-box'
 import type { Machine, Point } from '@/wire/api'
 
@@ -34,11 +34,14 @@ const AXES_MARGIN = { top: 6, right: 4, bottom: 0, left: 0 }
 /**
  * `width`: the tiles' row, when the tests say it; else measured. `onOpen`: pressing a chart opens the
  * setting it is about — the Whole computer chart the share kept free, the Waiting chart Runs at once.
+ * `spaceRuns`: the Space runs chart's points (`useSpaceRuns`); from two of them it is the third tile of the row,
+ * over the same window: three across from `THREE_FROM`, two with it the whole row under them, one per row narrow.
  */
-export function Glance({ runs, machine, points = [], now, width, onOpen }: { runs: readonly RunView[]; machine: Machine; points?: readonly Point[]; now: number; width?: number; onOpen?: (key: string) => void }) {
+export function Glance({ runs, machine, points = [], spaceRuns = [], now, width, onOpen }: { runs: readonly RunView[]; machine: Machine; points?: readonly Point[]; spaceRuns?: readonly SpaceRunsPoint[]; now: number; width?: number; onOpen?: (key: string) => void }) {
   const row = useRef<HTMLDivElement>(null)
   const measured = useBox(row)
-  const layout = tileLayout(width ?? measured?.width ?? null)
+  const third = spaceRuns.length > 1
+  const layout = tileLayout(width ?? measured?.width ?? null, third ? 3 : 2)
   const queue = queueNow(runs, machine)
   const over = queueOver(runs, now)
   const last = points.at(-1) ?? null
@@ -47,7 +50,7 @@ export function Glance({ runs, machine, points = [], now, width, onOpen }: { run
   const top = niceTop(Math.max(1, ...over.map((one) => Math.max(one.waiting, one.running))))
   return (
     /* No cards: the grid's 1 px gap shows the border colour between tiles, which stand on the page's own background. */
-    <div ref={row} className="bg-border grid min-w-0 shrink-0 grid-cols-1 gap-px @min-[360px]:grid-cols-2" data-testid="glance" data-axes={layout.axes} data-compact={layout.compact}>
+    <div ref={row} className={`bg-border grid min-w-0 shrink-0 grid-cols-1 gap-px @min-[360px]:grid-cols-2 ${third ? '@min-[540px]:grid-cols-3' : ''}`} data-testid="glance" data-axes={layout.axes} data-compact={layout.compact}>
       <Tile layout={layout} title="Waiting" label="Runs waiting in the queue" value={queue.waiting ? `${queue.waiting} waiting` : 'none waiting'} sub={`${queue.running}/${queue.most} running`} testId="tile-queue">
         <Plot said={queueSaid(queue)} count={over.length} kind="line" height={layout.plot} tip={(i) => queueTip(over[i]!, queue.most)} testId="tile-queue" hint={onOpen ? CHART_HINTS.queue : undefined} onOpen={onOpen ? () => onOpen(MOST_KEY) : undefined}>
           {(active) => (
@@ -69,6 +72,7 @@ export function Glance({ runs, machine, points = [], now, width, onOpen }: { run
           {(active) => (rows.length > 1 ? <CoresPlot rows={rows} cores={last?.cores.length ?? 0} axes={layout.axes} active={active} kept={machine.idleAbove} /> : null)}
         </Plot>
       </Tile>
+      {third ? <SpaceRunsTile layout={layout} points={spaceRuns} /> : null}
     </div>
   )
 }
@@ -160,7 +164,7 @@ function AreaPlot<T extends { at: number }>({
  * one row, the plot directly under it; side by side the words go on a line under the title. Nothing
  * overlays the plot but the tooltip, which sits outside it.
  */
-function Tile({ layout, title, label, value, sub, subTone, wraps = false, testId, children }: { layout: TileLayout; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; subTone?: string; /** The words are a reason read whole (why a run is held): a line of their own under the head at every width, wrapped to two lines, never cut to "1.". */ wraps?: boolean; testId: string; children: React.ReactNode }) {
+function Tile({ layout, title, label, value, sub, subTone, wraps = false, className = '', testId, children }: { layout: TileLayout; /** More of the grid's placement (the third tile's span). */ className?: string; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; subTone?: string; /** The words are a reason read whole (why a run is held): a line of their own under the head at every width, wrapped to two lines, never cut to "1.". */ wraps?: boolean; testId: string; children: React.ReactNode }) {
   const inHead = layout.compact && !wraps
   const words = (
     <p className={`min-w-0 text-[11px] ${wraps ? 'line-clamp-2 break-words' : 'truncate'} ${subTone ?? 'text-muted-foreground'} ${inHead ? 'flex-1' : ''}`} style={{ lineHeight: `${inHead ? HEAD_HEIGHT : SUB_HEIGHT}px` }} title={sub} data-testid={`${testId}-sub`}>
@@ -168,7 +172,7 @@ function Tile({ layout, title, label, value, sub, subTone, wraps = false, testId
     </p>
   )
   return (
-    <section aria-label={label ?? title} className="bg-background flex min-w-0 flex-col" style={{ padding: `${PAD_Y}px ${PAD_X}px`, rowGap: ROW_GAP }} data-testid={testId}>
+    <section aria-label={label ?? title} className={`bg-background flex min-w-0 flex-col ${className}`} style={{ padding: `${PAD_Y}px ${PAD_X}px`, rowGap: ROW_GAP }} data-testid={testId}>
       <div className="flex min-w-0 items-baseline justify-between gap-2" style={{ height: HEAD_HEIGHT, lineHeight: `${HEAD_HEIGHT}px` }} data-testid={`${testId}-head`}>
         <h2 className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{title}</h2>
         {inHead ? words : null}
@@ -185,26 +189,20 @@ function Tile({ layout, title, label, value, sub, subTone, wraps = false, testId
 const SPACE_RUNS: ChartConfig = { atWork: { label: 'At work', color: 'var(--chart-pass)' }, waiting: { label: 'Waiting', color: 'var(--chart-queue)' } }
 
 /**
- * Space runs over time, beside their list: how many runs the project's spaces had at work (the area) and how many
- * starts waited (the dashed line) over the same window as the Whole computer chart, with the at-work limit as a
- * dashed rule. Its points come only from reads on the host's news and the CPU sampler's tick (`useSpaceRuns`): it
- * has no clock of its own. The whole row wide at every width; compact (title, words and number on one row) under
- * 360 px, a sparkline under 260 px.
+ * Space runs over time, the third tile of the glance row: how many runs the project's spaces had at work (the area)
+ * and how many starts waited (the dashed line) over the same window as the Whole computer chart, with the at-work
+ * limit as a dashed rule. Its points come only from reads on the host's news and the CPU sampler's tick
+ * (`useSpaceRuns`): it has no clock of its own. Three across from 540 px; with two across it takes the whole row
+ * under them; one per row narrower, a compact row under 360 px and a sparkline under 260 px.
  */
-export function SpaceRunsChart({ points, width }: { points: readonly SpaceRunsPoint[]; width?: number }) {
-  const row = useRef<HTMLDivElement>(null)
-  const measured = useBox(row)
-  const wide = width ?? measured?.width ?? null
-  const layout: TileLayout = { ...tileLayout(wide), axes: (wide ?? 0) >= AXES_FROM, compact: (wide ?? 0) < 360 }
+function SpaceRunsTile({ layout, points }: { layout: TileLayout; points: readonly SpaceRunsPoint[] }) {
   const last = points.at(-1)!
   const top = niceTop(Math.max(1, last.limit, ...points.map((one) => Math.max(one.atWork, one.waiting))))
   return (
-    <div ref={row} className="bg-border grid min-w-0 shrink-0 grid-cols-1 gap-px" data-testid="space-runs-chart" data-axes={layout.axes} data-compact={layout.compact}>
-      <Tile layout={layout} title="Over time" label="Space runs over time" value={`${last.atWork} of ${last.limit}`} sub={`at work · ${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
-        <Plot said={spaceRunsChartSaid(points)} count={points.length} kind="line" height={layout.plot} tip={(i) => spaceRunsTip(points[i]!)} testId="tile-space-runs">
-          {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step limit={last.limit} format={(v) => String(v)} />}
-        </Plot>
-      </Tile>
-    </div>
+    <Tile layout={layout} className="@min-[360px]:col-span-2 @min-[540px]:col-span-1" title="Space runs" label="Space runs over time" value={`${last.atWork} of ${last.limit}`} sub={`at work · ${last.waiting ? `${last.waiting} waiting` : 'none waiting'} · last ${Math.round(KEPT_MS / 60_000)} min`} testId="tile-space-runs">
+      <Plot said={spaceRunsChartSaid(points)} count={points.length} kind="line" height={layout.plot} tip={(i) => spaceRunsTip(points[i]!)} testId="tile-space-runs">
+        {(active) => <AreaPlot data={points} dataKey="atWork" also="waiting" config={SPACE_RUNS} axes={layout.axes} active={active} top={top} step limit={last.limit} format={(v) => String(v)} />}
+      </Plot>
+    </Tile>
   )
 }

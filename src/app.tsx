@@ -228,7 +228,7 @@ export function Screen({
               </p>
             ) : null}
             <div className={`flex min-h-0 flex-col ${level === 'glance' || level === 'list' ? 'gap-2' : 'gap-3'} ${lost ? 'opacity-50 grayscale' : ''}`} data-stale={lost ? 'true' : undefined} data-testid="numbers">
-            {overview ? <Glance runs={runs} machine={overview.machine} points={points} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
+            {overview ? <Glance runs={runs} machine={overview.machine} points={points} spaceRuns={spaceRunsPoints} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
             {overview && level === 'full' ? <MachineLine overview={overview} now={points.at(-1) ?? null} /> : null}
             {jumpSaid ? (
               <p className="text-muted-foreground text-xs" role="status" data-testid="jump-said">
@@ -269,7 +269,7 @@ export function Screen({
             <Group title="Running" runs={running} compact={level === 'list'}>
               {(run) => row(run, <Cancel run={run} onCancel={() => void act(api.cancel(run.id))} />)}
             </Group>
-            <SpaceRuns runs={spaceRuns} points={spaceRunsPoints} width={given ? given.width - (level === "list" ? 16 : 24) : undefined} compact={level === 'list'} onCancel={cancelStart} />
+            <SpaceRuns runs={spaceRuns} points={spaceRunsPoints} compact={level === 'list'} onCancel={cancelStart} />
             <Leases leases={leased} most={overview?.machine.leasesMost ?? null} compact={level === 'list'} onStop={(id) => void act(api.release(id))} />
             <Group
               title="Finished"

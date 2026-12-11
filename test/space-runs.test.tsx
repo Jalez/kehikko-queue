@@ -5,7 +5,7 @@ import { CONTENT_SPACES, NEWS_FOR_METHOD, spacesRunsResult, type SpacesRunsResul
 import { Screen } from '../src/app.tsx'
 import { Glance } from '../src/components/glance.tsx'
 import { clockOf, countSaid, runSaid, spaceRunsCarried, spaceRunsChartSaid, spaceRunsKept, spaceRunsOf, spaceRunsPoint, spaceRunsTip, unqueueSaid, waitingSaid, waitsSaid } from '../src/space-runs.ts'
-import { clock } from '../src/glance.ts'
+import { clock, THREE_FROM, tileLayout } from '../src/glance.ts'
 import { KEPT_MS } from '../queue/busy.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { aPoint, streams } from './streams.ts'
@@ -233,19 +233,22 @@ describe('the Space runs chart: points only from reads on news and the samplerâ€
     const draw = (context: Host['context']) => <Screen host={{ ...host, context }} api={fake} now={() => clockNow} box={{ width: 600, height: 900 }} />
     const view = render(draw(null))
     await settle()
-    expect(screen.queryByTestId('space-runs-chart')).toBeNull()
+    expect(screen.queryByTestId('tile-space-runs')).toBeNull()
     clockNow = 110_000
     view.rerender(draw(news('2026-12-10T10:01:00.000Z')))
     await settle(120)
     expect(reads(calls)).toBe(2)
-    const chart = screen.getByTestId('space-runs-chart')
+    const chart = screen.getByTestId('tile-space-runs')
+    /* In the glance row beside the other two charts, not in the list. */
+    expect(chart.parentElement?.getAttribute('data-testid')).toBe('glance')
+    expect(screen.getByRole('region', { name: 'Space runs' }).contains(chart)).toBe(false)
     expect(within(chart).getByTestId('tile-space-runs-value').textContent).toBe('1 of 7')
     expect(within(chart).getByRole('img').getAttribute('aria-label')).toBe(spaceRunsChartSaid([at(1, 1, 100_000), at(1, 1, 110_000)]))
     /* The sampler looks (its own clock, already running for the CPU chart): one more point, no request. */
     act(() => played.point(aPoint(50, { at: 112_000 })))
     await settle()
     expect(reads(calls)).toBe(2)
-    expect(within(screen.getByTestId('space-runs-chart')).getByRole('img').getAttribute('aria-label')).toContain('1 at work and 1 waiting now')
+    expect(within(screen.getByTestId('tile-space-runs')).getByRole('img').getAttribute('aria-label')).toContain('1 at work and 1 waiting now')
   })
 
   test('nothing at work or waiting now, but some in the window: the section stays, with the chart and "none now"', async () => {
@@ -262,5 +265,36 @@ describe('the Space runs chart: points only from reads on news and the samplerâ€
     await settle(120)
     expect(screen.getByRole('region', { name: 'Space runs' }).querySelector('h2')!.textContent).toBe('Space runs (none now)')
     expect(screen.getByTestId('tile-space-runs-value').textContent).toBe('0 of 7')
+  })
+})
+
+describe('the Space runs chart sits in the glance row with the other two', () => {
+  const at = (atWork: number, waiting: number, when: number) => ({ at: when, atWork, waiting, limit: 7 })
+  const machine = { cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 }
+
+  test('three across from 540 px, two with it the whole row under them, one per row narrower; never squeezed', () => {
+    expect(tileLayout(600, 3)).toMatchObject({ columns: 3, tile: 199, compact: false })
+    expect(tileLayout(400, 3)).toMatchObject({ columns: 2, tile: 199, compact: false })
+    expect(tileLayout(356, 3)).toMatchObject({ columns: 1, tile: 356, compact: true })
+    expect(tileLayout(176, 3)).toMatchObject({ columns: 1, tile: 176, compact: true, axes: false })
+    /* Two tiles are laid out as before. */
+    expect(tileLayout(600)).toMatchObject({ columns: 2 })
+    expect(THREE_FROM).toBe(540)
+  })
+
+  test('its tile is the third in the row, same frame as the others; with fewer than two points, the row has two', () => {
+    const points = [aPoint(40, { at: 58_000 }), aPoint(30)]
+    const view = render(<Glance runs={[]} machine={machine} points={points} spaceRuns={[at(3, 1, 0), at(1, 1, 60_000)]} now={60_000} width={600} />)
+    const row = screen.getByTestId('glance')
+    expect([...row.children].map((one) => one.getAttribute('data-testid'))).toEqual(['tile-queue', 'tile-load', 'tile-space-runs'])
+    expect(row.className).toContain('@min-[540px]:grid-cols-3')
+    const tile = screen.getByTestId('tile-space-runs')
+    expect(tile.className).toContain('@min-[360px]:col-span-2')
+    expect(tile.className).toContain('@min-[540px]:col-span-1')
+    expect(tile.className).toContain('bg-background')
+    expect(screen.getByTestId('tile-space-runs-plot').style.height).toBe(screen.getByTestId('tile-load-plot').style.height)
+    view.rerender(<Glance runs={[]} machine={machine} points={points} spaceRuns={[at(1, 1, 0)]} now={60_000} width={600} />)
+    expect(screen.queryByTestId('tile-space-runs')).toBeNull()
+    expect(screen.getByTestId('glance').className).not.toContain('grid-cols-3')
   })
 })
