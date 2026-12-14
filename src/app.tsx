@@ -25,6 +25,7 @@ import type { RunView } from '../queue/queue.ts'
 import type { LeaseView } from '../queue/leases.ts'
 import { askedSaid, whoAsked } from '../queue/who.ts'
 import { idleSaid } from '../queue/idle.ts'
+import { overSaid } from '../queue/overtime.ts'
 import { KIND_WORDS, LIMITED } from '../queue/kinds.ts'
 
 type Press = { item: string; value?: PressValue }
@@ -469,6 +470,7 @@ function RunLine({ run, focused, onOpen }: { run: RunView; focused: boolean; onO
         {/* A label is the asker's words: text, never markup. */}
         <span className="min-w-0 flex-1 truncate" title={run.state === 'queued' && run.waiting ? run.waiting : undefined}>
           {run.label}
+          {run.state === 'running' && run.over ? <span className="text-amber-700 dark:text-amber-400" data-testid="over-line"> · over its time limit</span> : null}
           {run.state === 'running' && run.idleSince != null ? <span className="text-amber-700 dark:text-amber-400" data-testid="idle-line"> · idle in its slot</span> : null}
           {run.state === 'queued' ? <span className="text-muted-foreground"> · {whoAsked(run.asker)}</span> : null}
         </span>
@@ -532,6 +534,11 @@ function RunRow({
           {expected ? ` · ${expected}` : ''}
         </p>
       )}
+      {run.state === 'running' && run.over ? (
+        <p className="text-amber-700 dark:text-amber-400 mt-0.5 text-xs break-words" data-testid="over">
+          {overSaid(run.kind, run.over, now)}
+        </p>
+      ) : null}
       {run.state === 'running' && run.idleSince != null ? (
         <p className="text-amber-700 dark:text-amber-400 mt-0.5 text-xs break-words" data-testid="idle">
           {idleSaid(run.idleSince, now)}
@@ -602,6 +609,7 @@ function RunDrawer({ run, api, jump, jumpSaid, onCancel }: { run: RunView; api: 
             {origin?.branch ? ` · branch ${origin.branch}` : ''}
           </p>
           {run.why ? <p>{run.why}</p> : null}
+          {run.state === 'running' && run.over ? <p data-testid="drawer-over">{overSaid(run.kind, run.over, Date.now())}</p> : null}
           {run.state === 'running' && run.idleSince != null ? <p data-testid="drawer-idle">{idleSaid(run.idleSince, Date.now())}</p> : null}
           {run.expect === 'fail' ? <p>{run.state === 'failed' ? 'It failed, as expected.' : run.state === 'passed' ? 'It passed, but it was expected to fail.' : 'It is expected to fail.'}</p> : null}
           {jumpSaid ? <p role="status">{jumpSaid}</p> : null}

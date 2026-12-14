@@ -13,6 +13,7 @@ import type { Expect } from './expect.ts'
 import { FAST_MS, signatureOf } from './preflight.ts'
 import { IDLE_MS, idleSince, look, QUIET_SHOWN_MS, SAMPLE_EVERY_MS, type Sampler, type Watch } from './idle.ts'
 import { psSampler } from './idle-ps.ts'
+import { OVER_GRACE_MS, overOf, overStopSaid, staleHoldSaid, type Over, type Restarted } from './overtime.ts'
 import { missingToolSaid, withTools } from '../bin/tool-env.ts'
 
 /**
@@ -153,6 +154,8 @@ export type RunView = Omit<Run, 'key' | 'hold'> & {
   waiting: string | null
   /** Since when a running run has used almost no CPU and written no output (issue #48), once it has for `QUIET_SHOWN_MS`, or null. Past `IDLE_MS` the queue stops it (issue #60). */
   idleSince: number | null
+  /** A running run past its kind's time limit (issue #85): since when, and when the queue stops it. Null otherwise. */
+  over?: Over | null
 }
 
 export interface QueueOptions {
@@ -172,6 +175,15 @@ export interface QueueOptions {
   sampler?: Sampler | null
   /** How long a run may use almost no CPU and write no output before it is stopped, in ms. */
   idleMs?: number
+  /** Each kind's time limit, in ms, over `TIME_LIMITS_MS` (issue #85). */
+  timeLimits?: Partial<Record<Kind, number>>
+  /** How long a run past its time limit goes on before it is stopped, in ms. Default `OVER_GRACE_MS`. */
+  overGraceMs?: number
+  /**
+   * Why this module was started, as the host said (`restartOf`): after an app restart, a held restart
+   * found on disk has happened, and is dropped (issue #85). Absent: nothing is dropped.
+   */
+  restarted?: Restarted | null
   /** How often the queue looks at the machine and its runs, in ms. 0: only when asked (tests). */
   tickMs?: number
   /**
@@ -253,6 +265,8 @@ export class Queue {
   readonly #watches = new Map<string, Watch>()
   /** Since when each running run was quiet at the last look, so a change of it (what its waiting line says) is news. */
   readonly #quiet = new Map<string, number | null>()
+  /** The running runs flagged as past their time limit, so the flag is news once. */
+  readonly #over = new Set<string>()
   #sampled = 0
   /** The rank the last run asked for was given (`enqueue`). */
   #lastRank = 0
@@ -294,7 +308,11 @@ export class Queue {
     for (const run of kept) {
       /* A held app restart needs no environment; an agent's run gets this module's own again. */
       const env = run.state === 'queued' && run.kind !== 'restart' ? (this.options.restoreEnv?.(run) ?? null) : null
-      if (run.state === 'queued' && run.kind === 'restart') {
+      const stale = run.state === 'queued' && run.kind === 'restart' ? staleHoldSaid(run.label, this.options.restarted) : null
+      if (stale) {
+        /* Kehikot restarted since it was held (issue #85): done, and its host and token are gone, so nobody is told. */
+        Object.assign(run, { state: 'cancelled', finishedAt: now, why: stale })
+      } else if (run.state === 'queued' && run.kind === 'restart') {
         /* Still held: it goes when its turn comes, as before. */
       } else if (run.state === 'queued' && env) {
         this.#env.set(run.id, env)
@@ -497,6 +515,7 @@ export class Queue {
       ...rest,
       position: at < 0 ? null : at + 1,
       idleSince: run.state === 'running' ? idleSince(this.#watches.get(run.id) ?? null, this.#clock(), Math.min(QUIET_SHOWN_MS, this.options.idleMs ?? IDLE_MS)) : null,
+      over: run.state === 'running' ? this.#overOf(run, this.#clock()) : null,
       waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#runningSeen(), this.options.busy(), this.#clock(), this.options.capacity()) : null,
     }
   }
@@ -596,6 +615,7 @@ export class Queue {
       }
     }
     this.#lookAtIdle()
+    this.#lookAtOvertime()
     const busy = this.options.busy()
     for (;;) {
       const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
@@ -656,6 +676,33 @@ export class Queue {
         this.#sampling = false
       },
     )
+  }
+
+  #overOf(run: Run, now: number): Over | null {
+    return run.kind === 'restart' ? null : overOf(run.kind, run.startedAt, now, this.options.timeLimits, this.options.overGraceMs ?? OVER_GRACE_MS)
+  }
+
+  /**
+   * A running run past its kind's time limit (issue #85): flagged once (its view says so, and the Inbox is
+   * told), and stopped with its process group once it has gone the grace past it, said on the run, its
+   * session told. A run that works but never ends is not idle in its slot, so this is what frees it.
+   */
+  #lookAtOvertime(): void {
+    const now = this.#clock()
+    for (const id of [...this.#over]) if (this.#runs.get(id)?.state !== 'running') this.#over.delete(id)
+    for (const run of this.#running()) {
+      const over = this.#overOf(run, now)
+      if (!over) continue
+      if (now >= over.stopAt) {
+        this.#over.delete(run.id)
+        this.#stop(run, overStopSaid(run.kind, over.limitMs, now - (run.startedAt ?? now)))
+        this.#told(run)
+        continue
+      }
+      if (this.#over.has(run.id)) continue
+      this.#over.add(run.id)
+      this.#changed(run)
+    }
   }
 
   #start(run: Run, overdue: boolean): void {

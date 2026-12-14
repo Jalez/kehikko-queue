@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { loginEnv, withLogin } from './bin/tool-env.ts'
 
-import { DOOR_PLACE_SAYS, LIMITS, manifestSchema, placeDefaults, type DoorPlace, type Manifest } from 'kehikot-module-protocol'
+import { DOOR_PLACE_SAYS, LIMITS, manifestSchema, placeDefaults, restartOf, type DoorPlace, type Manifest } from 'kehikot-module-protocol'
 import {
   askHost,
   establishBuild,
@@ -36,6 +36,7 @@ import { leaseSaid, Leases, rangeOf, TTL_DEFAULT_MS } from './queue/leases.ts'
 import { coresNeededSaid, KIND_WORDS, LIMITED } from './queue/kinds.ts'
 import { guardSettingsOf, guardsFor } from './queue/guards.ts'
 import { idleSaid } from './queue/idle.ts'
+import { overSaid } from './queue/overtime.ts'
 import { refusalFor } from './bin/waiting.ts'
 import { checkFolder, preflightRefusal, wouldFail } from './queue/preflight.ts'
 import { servicesFor } from './queue/service.ts'
@@ -106,6 +107,8 @@ export function queue(): Queue {
       return said.data.outcome === 'unknown' ? (said.data.why || 'Kehikot holds no such restart any more.') : null
     },
     restoreEnv: restoreEnvOf,
+    /* Started again after an app restart: a restart still held from before has happened (issue #85). */
+    restarted: restartOf(process.env),
     /* An agent's run, given the login-shell environment: its log says when that could not be read (#793). */
     envNote: (run) => (run.asker.via === 'mcp' ? loginEnv(process.env).why : null),
   })
@@ -219,6 +222,7 @@ export function runSaid(run: RunView): string {
   lines.push(`  in ${run.cwd}: ${run.argv.join(' ').slice(0, 200)}`)
   if (run.state === 'queued') lines.push(`  ${run.waiting ?? 'Waiting.'} Asked ${at(run.queuedAt)}.`)
   if (run.state === 'running' && run.idleSince !== null) lines.push(`  ${idleSaid(run.idleSince, Date.now())}`)
+  if (run.state === 'running' && run.over) lines.push(`  ${overSaid(run.kind, run.over, Date.now())}`)
   if (run.state === 'running') lines.push(`  Running since ${at(run.startedAt)} (waited ${took(run.queuedAt, run.startedAt)}${run.overdue ? ', started past the CPU and memory guard after its longest wait' : ''}).`)
   if (ended(run.state)) lines.push(`  Ended ${at(run.finishedAt)}: waited ${took(run.queuedAt, run.startedAt ?? run.finishedAt)}, ran ${took(run.startedAt, run.finishedAt) || '0 s'}.${run.why ? ` ${run.why}` : ''}`)
   return lines.join('\n')
