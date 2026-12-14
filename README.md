@@ -235,10 +235,17 @@ run of its own, "app restart": the runs ahead go first, nothing behind it starts
 cut it off), and when nothing is running it tells Kehikot to go. Cancel it here and Kehikot does not
 restart. Nothing running or waiting: Kehikot restarts at once. Its line, and the line of every run
 behind it, names the runs it waits for, so whoever reads it knows what to cancel.
+It waits for running runs at most 20 minutes, then goes anyway: what is still running carries on
+through the restart in its own process group. A restart held from before Kehikot last restarted is
+dropped when Queue starts again, saying the version Kehikot is already on.
 
 **Nothing waits on a sleeping run.** A run whose processes have used almost no CPU, and that has written no output, for the idle
 threshold (5 minutes) frees its slot by itself, whatever waits for it: it is stopped with its process
 group, says "Stopped: idle in its slot for N min", and its session is told.
+
+**Nor on one that never ends.** Every kind has a time limit (tests and builds an hour, a typecheck
+half an hour, e2e tests an hour and a half, a task three hours). A run past it is marked "Over its
+time limit" here, in `queue_status` and in the Inbox, and stopped five minutes later; its session is told.
 
 ## Development
 

@@ -2,6 +2,8 @@ import { LIMITS, activityItemSchema, activityItemsSchema, epicPartsOf, type Acti
 
 import { baseName, originOf } from '../queue/origin.ts'
 import { isTests } from '../queue/kinds.ts'
+import { idleSaid } from '../queue/idle.ts'
+import { overSaid } from '../queue/overtime.ts'
 import type { RunView } from '../queue/queue.ts'
 
 /**
@@ -69,7 +71,10 @@ export function inboxItems(runs: readonly RunView[], now: number): ActivityItem[
     const state = run.state === 'queued' || run.state === 'running' ? ('working' as const) : ('done' as const)
     const where = whereItRan(run)
     const exit = run.exit !== null ? ` (exit ${run.exit})` : ''
-    const label = isTests(run.kind)
+    /* A running run that holds its slot past its time limit, or idle in it, is flagged by name (issue #85): still `low`, and the queue stops it. */
+    const flag = run.state === 'running' && run.over ? 'Over its time limit' : run.state === 'running' && run.idleSince != null ? 'Idle in its slot' : null
+    const flagSaid = run.state === 'running' && run.over ? overSaid(run.kind, run.over, now) : run.state === 'running' && run.idleSince != null ? idleSaid(run.idleSince, now) : null
+    const label = flag ? `${flag}: ${run.label} ${where}` : isTests(run.kind)
       ? run.state === 'failed' && meantToFail ? `Tests failed as expected: ${run.label} ${where}${exit}`
         : run.state === 'failed' ? `Tests failed: ${run.label} ${where}${exit}`
         : run.state === 'passed' && meantToFail ? `Tests passed but were expected to fail: ${run.label} ${where}`
@@ -87,7 +92,7 @@ export function inboxItems(runs: readonly RunView[], now: number): ActivityItem[
         : run.state === 'running' ? `Running: ${run.label} ${where}`
         : `Waiting: ${run.label} ${where}`
     const branch = originOf(run)?.branch
-    const detail = `Started by ${run.asker.said.replace(/\.$/, '')}. Ran in ${run.cwd}${branch ? ` on branch ${branch}` : ''}.${run.why ? ` ${run.why}` : ''}`
+    const detail = `${flagSaid ? `${flagSaid} ` : ''}Started by ${run.asker.said.replace(/\.$/, '')}. Ran in ${run.cwd}${branch ? ` on branch ${branch}` : ''}.${run.why ? ` ${run.why}` : ''}`
     const place = placeOf(run)
     items.push({
       id: itemIdOf(run.id),

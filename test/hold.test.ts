@@ -68,7 +68,7 @@ describe('the schedule: an app restart is a barrier', () => {
   })
   test('what each waiting run is told', () => {
     const waiting = [at('r', 'restart', 2), at('b', 'verify', 3)]
-    expect(waitingSaid('r', waiting, [{ kind: 'verify', id: 'r1', label: 'bun test' }], CALM, 0, capacity)).toBe('Next: restarts Kehikot when "bun test" (r1) finishes.')
+    expect(waitingSaid('r', waiting, [{ kind: 'verify', id: 'r1', label: 'bun test' }], CALM, 0, capacity)).toStartWith('Next: restarts Kehikot when "bun test" (r1) finishes, or in ')
     expect(waitingSaid('b', waiting, [{ kind: 'verify' }], CALM, 0, capacity)).toContain('waits behind the app restart')
   })
 })
