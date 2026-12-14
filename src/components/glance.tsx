@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Area, AreaChart, CartesianGrid, Line, ReferenceDot, ReferenceLine, XAxis, YAxis } from 'recharts'
 
+import { EdgeTick, TIME_AXIS, ValueTick } from '@/components/axis'
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
 import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
@@ -91,8 +92,8 @@ function CoresPlot({ rows, cores, axes, active, kept }: { rows: readonly CoreRow
     <ChartContainer config={CPU} className="aspect-auto size-full" data-cores={cores}>
       <AreaChart data={rows as CoreRow[]} margin={axes ? AXES_MARGIN : MARGIN} accessibilityLayer={false}>
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
-        <YAxis hide={!axes} width={axes ? 38 : 0} domain={[0, 100]} ticks={[0, 100]} tickFormatter={(v: number) => `${v}%`} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} />
-        <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
+        <YAxis hide={!axes} width={axes ? 38 : 0} domain={[0, 100]} ticks={[0, 100]} tickLine={false} axisLine={false} tick={<ValueTick format={(v: number) => `${v}%`} />} interval={0} />
+        <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} {...TIME_AXIS} tick={<EdgeTick ticks={[first, last]} format={clock} />} />
         {Array.from({ length: cores }, (_, i) => (
           <Area key={i} dataKey={`c${i}`} stackId="cores" type="monotone" stroke="var(--background)" strokeWidth={0.5} fill="var(--color-total)" fillOpacity={i % 2 ? 0.18 : 0.32} isAnimationActive={false} />
         ))}
@@ -102,15 +103,6 @@ function CoresPlot({ rows, cores, axes, active, kept }: { rows: readonly CoreRow
         {on ? <ReferenceDot x={on.at} y={on.total} r={3} fill="var(--color-total)" stroke="var(--background)" /> : null}
       </AreaChart>
     </ChartContainer>
-  )
-}
-
-/** The first time anchored at its start and the last at its end, so neither runs off the plot. */
-function EdgeTick({ x, y, payload, index }: { x?: number | string; y?: number | string; payload?: { value: number }; index?: number }) {
-  return (
-    <text x={x} y={y} dy={10} textAnchor={index === 0 ? 'start' : 'end'} fontSize={10} fill="var(--muted-foreground)">
-      {clock(Number(payload?.value ?? 0))}
-    </text>
   )
 }
 
@@ -143,8 +135,8 @@ function AreaPlot<T extends { at: number }>({
     <ChartContainer config={config} className="aspect-auto size-full">
       <AreaChart data={data as T[]} margin={axes ? AXES_MARGIN : MARGIN} accessibilityLayer={false}>
         {axes ? <CartesianGrid vertical={false} stroke="var(--border)" /> : null}
-        <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, top]} ticks={[0, top]} tickFormatter={format} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} interval={0} allowDecimals={false} />
-        <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} interval={0} tickLine={false} axisLine={false} height={16} tick={<EdgeTick />} />
+        <YAxis hide={!axes} width={axes ? 32 : 0} domain={[0, top]} ticks={[0, top]} tickLine={false} axisLine={false} tick={<ValueTick format={format} />} interval={0} allowDecimals={false} />
+        <XAxis hide={!axes} dataKey="at" type="number" domain={[first, last]} ticks={[first, last]} {...TIME_AXIS} tick={<EdgeTick ticks={[first, last]} format={clock} />} />
         {on ? <ReferenceLine x={on.at} stroke="var(--muted-foreground)" strokeDasharray="2 2" /> : null}
         <Area dataKey={String(dataKey)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${dataKey})`} fill={`var(--color-${dataKey})`} fillOpacity={0.25} strokeWidth={2} isAnimationActive={false} />
         {also ? <Area dataKey={String(also)} type={step ? 'stepAfter' : 'monotone'} stroke={`var(--color-${also})`} fill="none" strokeWidth={1.5} strokeDasharray="4 2" isAnimationActive={false} /> : null}
