@@ -5,7 +5,7 @@ import { navigationResult, settingsOpenResult, type HeaderItem, type PressValue 
 import { Cover, coverFor, useServerStanding } from 'kehikot-module-protocol/client/react'
 
 import { Glance } from '@/components/glance'
-import { HeaderMenus } from '@/components/header-menus'
+import { HeaderFallback, headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
 import { SpaceRuns, unqueue, useSpaceRuns } from '@/components/space-runs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -210,10 +210,10 @@ export function Screen({
 
   return (
     <div data-kehikot-page ref={root} className="flex h-screen min-w-0 flex-col text-sm" data-level={level}>
-      {host.where === 'unhosted' ? (
+      {headerFallbackShows(host, { whileListening: false }) ? (
         <header className="flex min-h-9 shrink-0 items-center gap-2 border-b px-2">
           <span className="text-xs font-medium">Queue</span>
-          <HeaderMenus items={items} onPress={onPress} />
+          <HeaderFallback host={host} items={items} onPress={onPress} align="left" className="relative shrink-0" />
         </header>
       ) : null}
       <main data-kehikot-scroll className={`flex min-h-0 flex-1 flex-col overflow-auto ${level === 'glance' || level === 'list' ? 'gap-2 p-2' : 'gap-3 p-3'}`}>

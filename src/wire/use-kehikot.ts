@@ -13,7 +13,8 @@ import { ID } from '../../manifest.ts'
  * picked, by name. A plain object, so a screen renders in a test without a host.
  */
 export interface Host
-  extends Pick<ProtocolHost, 'where' | 'project' | 'projectPath' | 'projectId' | 'epic' | 'parts' | 'theme' | 'header' | 'activity' | 'request'>,
+  extends Partial<Pick<ProtocolHost, 'drawsHeader' | 'headerPressed'>>,
+    Pick<ProtocolHost, 'where' | 'project' | 'projectPath' | 'projectId' | 'epic' | 'parts' | 'theme' | 'header' | 'activity' | 'request'>,
     Partial<Pick<ProtocolHost, 'workingScope' | 'visible' | 'footer' | 'drawsFooter' | 'ready' | 'context'>> {
   /** The names of the parts of the epic picked in the host's bar. Empty is the whole epic. */
   picked: string[]

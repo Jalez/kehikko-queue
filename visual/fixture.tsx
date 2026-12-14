@@ -137,6 +137,8 @@ function answerNow() {
 
 const host = {
   where: 'hosted',
+  /* A host that draws the header, as Kehikot does: the page draws no control of its own. */
+  drawsHeader: true,
   project: 'app',
   projectPath: '/Users/me/Projects/app',
   projectId: null,
