@@ -1,4 +1,4 @@
-import { hostPlace, sameTicket, sayingListChanged, vouchPressPass, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import { hostPlace, launchSecret, requireSecret, sameTicket, sayingListChanged, vouchPressPass, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
 import type { PressPassResult } from 'kehikot-module-protocol'
 
 import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './asks.ts'
@@ -144,11 +144,17 @@ export async function mcpCall(request: Request, query: URLSearchParams, mcp: Non
 }
 
 export function cliDoor(options: CliDoorOptions): Before {
-  return async (request, { asker, url }) => {
+  return async (request, { asker, url, secret }) => {
     const path = url.pathname
     /* The agent door runs commands too: only programs reach it. */
     if (path === '/mcp' && request.method === 'POST' && asker !== 'program') {
       return refuse(403, 'This door runs commands, so it answers programs on this computer only, never a page.')
+    }
+    /* And only with the launch secret (protocol 2.148.0), as the protocol's doors hold every MCP call:
+       `queue_wait` is answered here, before them. `secret` is true when the host keeps none (an older host). */
+    if (path === '/mcp' && !secret) {
+      const no = requireSecret(request.headers, launchSecret())
+      if (no) return Response.json(no.body, { status: no.status, headers: no.headers })
     }
     if (path === '/mcp' && request.method === 'POST' && options.mcp) return mcpCall(request, url.searchParams, options.mcp)
     if (!path.startsWith('/api/queue/')) return undefined
