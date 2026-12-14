@@ -209,11 +209,13 @@ describe('the page at each size', () => {
     expect(screen.getByTestId('machine')).toBeTruthy()
   })
 
-  test('too few free cores says why the next run waits, in words', async () => {
+  test('too few free cores says why the next run waits, in words, on a warning icon', async () => {
     const { api } = fakeApi(RUNS, machine, [aPoint(45)])
     render(<Screen host={host()} api={api} now={() => 5000} box={{ width: 200, height: 200 }} />)
     await settle()
-    expect(within(screen.getByTestId('tile-load')).getByText('1 core free, needs 2')).toBeTruthy()
+    /* An icon on the title row, its sentence its name and tooltip: never a line under the title. */
+    expect(within(screen.getByTestId('tile-load-head')).getByRole('button', { name: 'Warning: 1 core free, needs 2' })).toBeTruthy()
+    expect(screen.getByTestId('tile-load-sub').textContent).not.toContain('needs 2')
   })
   test('labelled Whole computer, with its numbers in cores and its window', async () => {
     const { api } = fakeApi([], machine, POINTS)
@@ -328,7 +330,8 @@ describe('the tiles drawn at each width', () => {
         const [head, plot, more] = [...screen.getByTestId(id).children] as HTMLElement[]
         expect(head?.getAttribute('data-testid')).toBe(`${id}-head`)
         const [title, sub, value] = [...head!.children] as HTMLElement[]
-        expect(title?.tagName).toBe('H2')
+        /* The Whole computer's title stands with the slot for its notice's icon (test/notice.test.tsx). */
+        expect(id === 'tile-load' ? title?.firstElementChild?.tagName : title?.tagName).toBe('H2')
         expect(sub?.className).toContain('truncate')
         expect(sub?.getAttribute('title')).toBe(sub?.textContent ?? '')
         expect(value?.getAttribute('data-testid')).toBe(`${id}-value`)

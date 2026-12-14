@@ -1,9 +1,10 @@
 import { useRef } from 'react'
 import { Area, AreaChart, CartesianGrid, Line, ReferenceDot, ReferenceLine, XAxis, YAxis } from 'recharts'
 
+import { NoticeMark } from '@/components/notice-mark'
 import { Plot } from '@/components/plot'
 import { ChartContainer, type ChartConfig } from '@/components/ui/chart'
-import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holding, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type TileLayout } from '@/glance'
+import { CHART_HINTS, clock, computerSaid, coreRows, coresLine, cpuTip, HEAD_HEIGHT, holdNotice, niceTop, PAD_X, PAD_Y, queueNow, queueOver, queueSaid, queueTip, ROW_GAP, SUB_HEIGHT, tileLayout, WINDOW_SAID, wholeSaid, type CoreRow, type Notice, type TileLayout } from '@/glance'
 import { useBox } from '@/use-box'
 import type { Machine, Point } from '@/wire/api'
 
@@ -46,7 +47,8 @@ export function Glance({ runs, machine, points = [], spaceRuns = [], now, width,
   const over = queueOver(runs, now)
   const last = points.at(-1) ?? null
   const rows = coreRows(points)
-  const held = holding(machine, last, runs)
+  const notice = holdNotice(machine, last, runs)
+  const held = notice?.text ?? null
   const top = niceTop(Math.max(1, ...over.map((one) => Math.max(one.waiting, one.running))))
   return (
     /* No cards: the grid's 1 px gap shows the border colour between tiles, which stand on the page's own background. */
@@ -63,9 +65,9 @@ export function Glance({ runs, machine, points = [], spaceRuns = [], now, width,
         title="Whole computer"
         label="Whole computer CPU"
         value={wholeSaid(last)}
-        sub={held ?? (last ? `${coresLine(last)} · ${WINDOW_SAID}` : `measured ${WINDOW_SAID}`)}
-        subTone={held ? 'text-destructive' : undefined}
-        wraps={held !== null}
+        sub={last ? `${coresLine(last)} · ${WINDOW_SAID}` : `measured ${WINDOW_SAID}`}
+        notices
+        notice={notice}
         testId="tile-load"
       >
         <Plot said={computerSaid(machine, points, held)} count={rows.length > 1 ? rows.length : 0} kind="line" height={layout.plot} tip={(i) => cpuTip(points[i]!)} testId="tile-load" hint={onOpen ? CHART_HINTS.cpu : undefined} onOpen={onOpen ? () => onOpen(IDLE_KEY) : undefined}>
@@ -158,19 +160,31 @@ function AreaPlot<T extends { at: number }>({
  * A glance tile, with no card of its own: tight padding, the page's background, a hairline between
  * it and the next (the grid's gap). In one column (`compact`) its title, line in words and number are
  * one row, the plot directly under it; side by side the words go on a line under the title. Nothing
- * overlays the plot but the tooltip, which sits outside it.
+ * overlays the plot but the tooltips, which sit outside it.
+ *
+ * A tile that can have a notice (`notices`: why a run is held) keeps a slot for its icon at the end of the
+ * title, notice or not (`NoticeMark`): a notice is an icon with its sentence as its tooltip, never a line, so
+ * nothing in the tile moves when one comes or goes. Under 240 px in one row its line in words gives way to the
+ * slot (it would be cut to a letter): the number beside it and the chart's sentence still say it.
  */
-function Tile({ layout, title, label, value, sub, subTone, wraps = false, className = '', testId, children }: { layout: TileLayout; /** More of the grid's placement (the third tile's span). */ className?: string; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; subTone?: string; /** The words are a reason read whole (why a run is held): a line of their own under the head at every width, wrapped to two lines, never cut to "1.". */ wraps?: boolean; testId: string; children: React.ReactNode }) {
-  const inHead = layout.compact && !wraps
+function Tile({ layout, title, label, value, sub, notices = false, notice = null, className = '', testId, children }: { layout: TileLayout; /** More of the grid's placement (the third tile's span). */ className?: string; title: string; /** What a screen reader calls the tile, when its title alone would be taken for the list's section of the same name. */ label?: string; value: string; sub: string; /** The tile keeps a slot on its title row for a notice's icon. */ notices?: boolean; notice?: Notice | null; testId: string; children: React.ReactNode }) {
+  const inHead = layout.compact
   const words = (
-    <p className={`min-w-0 text-[11px] ${wraps ? 'line-clamp-2 break-words' : 'truncate'} ${subTone ?? 'text-muted-foreground'} ${inHead ? 'flex-1' : ''}`} style={{ lineHeight: `${inHead ? HEAD_HEIGHT : SUB_HEIGHT}px` }} title={sub} data-testid={`${testId}-sub`}>
+    <p className={`text-muted-foreground min-w-0 truncate text-[11px] ${inHead ? 'flex-1' : ''} ${inHead && notices ? '@max-[239px]:hidden' : ''}`} style={{ lineHeight: `${inHead ? HEAD_HEIGHT : SUB_HEIGHT}px` }} title={sub} data-testid={`${testId}-sub`}>
       {sub}
     </p>
   )
   return (
     <section aria-label={label ?? title} className={`bg-background flex min-w-0 flex-col ${className}`} style={{ padding: `${PAD_Y}px ${PAD_X}px`, rowGap: ROW_GAP }} data-testid={testId}>
       <div className="flex min-w-0 items-baseline justify-between gap-2" style={{ height: HEAD_HEIGHT, lineHeight: `${HEAD_HEIGHT}px` }} data-testid={`${testId}-head`}>
-        <h2 className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{title}</h2>
+        {notices ? (
+          <div className="flex shrink-0 items-center gap-1 self-stretch">
+            <h2 className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{title}</h2>
+            <NoticeMark notice={notice} testId={testId} />
+          </div>
+        ) : (
+          <h2 className="text-muted-foreground shrink-0 text-[10px] font-medium tracking-wide uppercase">{title}</h2>
+        )}
         {inHead ? words : null}
         <p className="min-w-0 truncate text-sm font-semibold tabular-nums" data-testid={`${testId}-value`} title={value}>
           {value}
