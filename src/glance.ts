@@ -112,6 +112,26 @@ export function holding(machine: Limits, now: Point | null, runs: readonly RunVi
   return heldBy(now, machine.idleAbove, running, machine.most, coresFor(first.kind))
 }
 
+/** How grave a notice on a chart is: drawn by its icon's shape and colour, never by more lines. */
+export type NoticeLevel = 'warn' | 'critical'
+
+/** A notice on a chart's title row: its whole sentence (the icon's tooltip and name) and how grave it is. */
+export interface Notice {
+  text: string
+  level: NoticeLevel
+}
+
+/**
+ * Why the first run in line waits (`holding`) as a notice for the Whole computer chart's title row, or null:
+ * critical at critical memory pressure (every new run is held), a warning otherwise (high memory pressure, the
+ * computer too busy for the run's cores).
+ */
+export function holdNotice(machine: Limits, now: Point | null, runs: readonly RunView[]): Notice | null {
+  const text = holding(machine, now, runs)
+  if (text === null || now === null) return null
+  return { text, level: now.pressure === 'critical' ? 'critical' : 'warn' }
+}
+
 /** How many cores' worth were busy: "4.6 of 12 cores busy". */
 export const coresLine = (point: Point): string => `${coresBusy(point.idle, point.cores.length)} of ${coresSaid(point.cores.length)} busy`
 

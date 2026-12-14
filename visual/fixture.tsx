@@ -17,6 +17,8 @@ import type { Host } from '../src/wire/use-kehikot.ts'
  *   ?case=held    a 12-core computer 86% busy, one run waiting for cores ("1 core free, needs 2"), one running; and
  *                 Space runs: one at work, one start waiting for the at-work limit.
  *   ?case=calm    the same computer 30% busy, nothing waiting.
+ *   ?case=pressure  as held, at high memory pressure ("memory pressure high, 1 running (at most 1 while it is)"): a warning.
+ *   ?case=critical  as held, at critical memory pressure: the critical icon.
  *   ?theme=dark   the `dark` class on <html>, set before the first draw, as the host sets it.
  */
 
@@ -24,7 +26,10 @@ const params = new URLSearchParams(location.search)
 const dark = params.get('theme') === 'dark'
 document.documentElement.classList.toggle('dark', dark)
 document.documentElement.classList.toggle('light', !dark)
-const held = params.get('case') !== 'calm'
+const shot = params.get('case') ?? 'held'
+const held = shot !== 'calm'
+/* The memory pressure of the last look: what the pressure cases are about. */
+const lastPressure: Point['pressure'] = shot === 'pressure' ? 'warn' : shot === 'critical' ? 'critical' : 'normal'
 
 const NOW = Date.UTC(2026, 11, 9, 12)
 const CORES = 12
@@ -35,7 +40,7 @@ const points: Point[] = Array.from({ length: 150 }, (_, i) => {
   const base = held ? 45 + i * 0.28 : 22 + 8 * Math.sin(i / 9)
   const cores = Array.from({ length: CORES }, (_, c) => Math.round(Math.min(100, Math.max(2, base + 30 * Math.sin(i / 7 + c) - c * 2))))
   const busy = cores.reduce((sum, one) => sum + one, 0) / CORES
-  return { at, span: 2_000, load: held ? 14.2 : 3.1, idle: Math.round((100 - busy) * 10) / 10, pressure: 'normal', cores }
+  return { at, span: 2_000, load: held ? 14.2 : 3.1, idle: Math.round((100 - busy) * 10) / 10, pressure: i === 149 ? lastPressure : 'normal', cores }
 })
 
 const machine: Machine = { cores: CORES, most: 2, idleAbove: 15, waitMinutes: 10, perKind: { e2e: 1, typecheck: 1, verify: 2, build: 1, task: 2 }, leasesMost: 3 }
@@ -164,7 +169,7 @@ function Page() {
   shown = read
   const told = useMemo(() => ({ ...host, context: { content: [{ source: 'spaces', epic: null, at: new Date(stepAt(read)).toISOString() }] } }) as unknown as Host, [read])
   return (
-    <div data-shot={held ? 'held' : 'calm'} data-space-reads={read}>
+    <div data-shot={shot} data-space-reads={read}>
       <Screen host={told} api={api} now={() => stepAt(shown)} />
     </div>
   )

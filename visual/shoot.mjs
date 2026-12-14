@@ -1,7 +1,9 @@
 // Photographs Queue's page in a fixture (visual/fixture.tsx, built into visual/out/) at the widths a container is
 // drawn at, 380, 280 and 200 px, light and dark: the Whole computer chart with a run held for cores, and calm.
-// Writes PNGs to visual/shots/ and fails when a page is wider than its window, the page threw, or a chart's axis
-// label crosses its chart's box or another label (`axisLabelsWrong`).
+// Writes PNGs to visual/shots/ and fails when a page is wider than its window, the page threw, a chart's axis
+// label crosses its chart's box or another label (`axisLabelsWrong`), or when a notice on the Whole computer chart
+// (a run held: cores, high or critical memory pressure) moves anything: the chart's tile, its title row and its plot
+// must have the same box at 380, 280 and 200 px as in the calm page, where there is no notice.
 //
 //   node visual/shoot.mjs        (after `bunx vite build --config visual/vite.config.ts`; see .github/workflows/visual.yml)
 //
@@ -34,7 +36,20 @@ const CASES = [
   /* The CPU chart is drawn at once; Space runs and its chart once the last of its reads on news is answered. */
   { name: 'cpu-held', query: 'case=held', wait: '[data-space-reads="7"] [data-testid="tile-space-runs"] svg', axes: true },
   { name: 'cpu-calm', query: 'case=calm', wait: '[data-testid="tile-load"] svg', axes: true },
+  { name: 'cpu-pressure', query: 'case=pressure', wait: '[data-space-reads="7"] [data-testid="tile-space-runs"] svg', axes: true },
+  { name: 'cpu-critical', query: 'case=critical', wait: '[data-space-reads="7"] [data-testid="tile-space-runs"] svg', axes: true },
 ]
+/* The boxes a notice must never move, and the calm page they are measured against. */
+const STILL = ['tile-load', 'tile-load-head', 'tile-load-plot']
+const CALM = 'cpu-calm'
+/* The container's widths, where the calm page has the same tiles as the others; at 640 it has two across, not three. */
+const SAME_TILES = [380, 280, 200]
+/** Each box of `STILL`, as the page lays it out: x, y, width and height, to a tenth of a pixel. */
+const boxesOf = (page) =>
+  page.evaluate((ids) => Object.fromEntries(ids.map((id) => {
+    const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect()
+    return [id, r ? [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10).join(',') : null]
+  })), STILL)
 
 /**
  * Every chart's axis labels (times along the bottom, values up the side), measured as drawn: each one's box inside
@@ -66,13 +81,15 @@ function axisLabelsWrong() {
 }
 
 const browser = await chromium.launch()
+/** The calm page's boxes, per width and theme. */
+const calm = new Map()
 const wrong = []
 /** How many axis labels each case had measured, over its widths and themes: a case with axes and none is wrong. */
 const measured = new Map()
 try {
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
-      for (const shot of CASES) {
+      for (const shot of [...CASES].sort((a, b) => (b.name === CALM) - (a.name === CALM))) {
         const context = await browser.newContext({ viewport: { width, height: 720 }, deviceScaleFactor: 2, colorScheme: theme })
         await context.route(`${origin}**`, answer)
         const page = await context.newPage()
@@ -83,6 +100,13 @@ try {
         if (errors.length) wrong.push(`${shot.name} ${width} ${theme}: ${errors.join('; ')}`)
         const wide = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector('[data-kehikot-scroll]')?.scrollWidth ?? 0))
         if (wide > width) wrong.push(`${shot.name} at ${width}px ${theme}: ${wide}px wide`)
+        const boxes = await boxesOf(page)
+        if (shot.name === CALM) calm.set(`${width} ${theme}`, boxes)
+        else if (SAME_TILES.includes(width)) {
+          const moved = STILL.filter((id) => boxes[id] !== calm.get(`${width} ${theme}`)[id])
+          for (const id of moved) wrong.push(`${shot.name} at ${width}px ${theme}: ${id} is at ${boxes[id]}, calm at ${calm.get(`${width} ${theme}`)[id]}`)
+          if (!moved.length) console.log(`${shot.name} ${width} ${theme}: ${STILL.map((id) => `${id} ${boxes[id]}`).join(' · ')}, as calm`)
+        }
         const labels = await page.evaluate(axisLabelsWrong)
         for (const label of labels.wrong) wrong.push(`${shot.name} at ${width}px ${theme}: ${label}`)
         measured.set(shot.name, (measured.get(shot.name) ?? 0) + labels.measured)

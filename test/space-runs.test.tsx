@@ -205,22 +205,6 @@ describe('the Space runs section', () => {
   })
 })
 
-describe('the held reason is read whole', () => {
-  test('at 380 px it has a line of its own and wraps to two lines, never cut', () => {
-    const held = [aRun({ id: 'h', state: 'queued', kind: 'e2e', position: 1 })]
-    const points = [aPoint(40, { at: 58_000 }), aPoint(5)]
-    for (const width of [356, 256, 176]) {
-      render(<Glance runs={held} machine={{ cores: 12, most: 2, idleAbove: 15, waitMinutes: 10 }} points={points} now={60_000} width={width} />)
-      const sub = screen.getByTestId('tile-load-sub')
-      expect(sub.textContent).toMatch(/cores? free, needs 2|memory pressure/)
-      expect(sub.className).toContain('line-clamp-2')
-      expect(sub.className).not.toContain('truncate')
-      expect(screen.getByTestId('tile-load-head').contains(sub)).toBe(false)
-      cleanup()
-    }
-  })
-})
-
 describe('the Space runs chart: points only from reads on news and the sampler’s tick', () => {
   const at = (atWork: number, waiting: number, when: number) => ({ at: when, atWork, waiting, projects: [{ name: 'Thesis', atWork, limit: 7 }] })
 
