@@ -6,7 +6,7 @@ import { defaultCapacity, type Capacity } from './schedule.ts'
 import { LIMIT_DEFAULTS, LIMITED, type Limited } from './kinds.ts'
 import { IDLE_DEFAULT, IDLE_KEY, kindKey, LEASES_DEFAULT, settingsFor } from './fields.ts'
 import { OLD_LOAD_KEYS } from './load.ts'
-import { busyReader } from './sample.ts'
+import { Sampler } from './sample.ts'
 
 const KIND_KEYS = LIMITED.map(kindKey)
 
@@ -32,7 +32,7 @@ export function writeValue(dir: string, key: string, value: unknown): string | n
   }
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'That is a number.'
   if (key === 'most' && (!Number.isInteger(value) || value < 0 || value > 64)) return 'Runs at once is a whole number from 0 to 64.'
-  if (key === IDLE_KEY && (value < 0 || value > 95)) return 'CPU idle to start new runs is a percent from 0 to 95 (0: Queue decides).'
+  if (key === IDLE_KEY && (value < 0 || value > 95)) return 'Keep free for you is a percent from 0 to 95 (0: Queue decides).'
   if (key === 'wait' && (value < 0 || value > 24 * 60)) return 'Start anyway after is from 0 to 1440 minutes.'
   if (KIND_KEYS.includes(key) && (!Number.isInteger(value) || value < 0 || value > 64)) return 'A limit for a kind is a whole number from 0 to 64 (0: none of its own).'
   if (key === 'leases' && (!Number.isInteger(value) || value < 0 || value > 32)) return 'Dev servers at once is a whole number from 0 to 32.'
@@ -109,5 +109,6 @@ export function leasesOf(values: Record<string, unknown>): number {
 export const cores = () => availableParallelism()
 /** This computer's settings: read the cores here, on the server, never in a file the page imports. */
 export const SETTINGS = settingsFor(cores())
-/** How busy this computer is now (`busy.ts`): one CPU sampler and one memory-pressure reader for the process. */
-export const busyNow = busyReader()
+/** How busy this computer is (`busy.ts`): the process's one sampler, read by the start decision and the page's CPU chart alike. */
+export const SAMPLER = new Sampler()
+export const busyNow = () => SAMPLER.now()

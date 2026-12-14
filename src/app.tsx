@@ -5,7 +5,8 @@ import { navigationResult, settingsOpenResult, type HeaderItem, type PressValue 
 import { Cover, coverFor, useServerStanding } from 'kehikot-module-protocol/client/react'
 
 import { Glance } from '@/components/glance'
-import { HeaderMenus } from '@/components/header-menus'
+import { HeaderFallback, headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
+import { SpaceRuns, unqueue, useSpaceRuns } from '@/components/space-runs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
@@ -14,16 +15,17 @@ import { headerItems, pressed, showingOf, type Showing } from '@/header'
 import { atLeast, levelOf, unreachableSaid, type Box, type Level } from '@/glance'
 import { inboxItems, runIdOf } from '@/inbox'
 import { useBox } from '@/use-box'
-import { api as realApi, type Api, type Overview } from '@/wire/api'
+import { api as realApi, type Api, type Overview, type Point } from '@/wire/api'
 import { useKehikot, type Host } from '@/wire/use-kehikot'
 
 import { jumpFor, originOf, type GotoParams } from '../queue/origin.ts'
 import { kindSaid } from '../queue/kinds.ts'
-import { busySaid } from '../queue/busy.ts'
+import { busySaid, kept } from '../queue/busy.ts'
 import type { RunView } from '../queue/queue.ts'
 import type { LeaseView } from '../queue/leases.ts'
 import { askedSaid, whoAsked } from '../queue/who.ts'
 import { idleSaid } from '../queue/idle.ts'
+import { overSaid } from '../queue/overtime.ts'
 import { KIND_WORDS, LIMITED } from '../queue/kinds.ts'
 
 type Press = { item: string; value?: PressValue }
@@ -101,28 +103,43 @@ export function Screen({
     },
     [host],
   )
+  /* The open project's Space runs (protocol 2.161.0): read from the host, again only on its news; cancelled on the person's press. */
+  const { runs: spaceRuns, points: spaceRunsPoints, tick: spaceRunsTick } = useSpaceRuns(host, now)
+  const { request } = host
+  const cancelStart = useCallback((id: string) => void unqueue(request, id).then(setJumpSaid), [request])
   const partName = useCallback((id: string) => host.parts.find((part) => part.id === id)?.heading || id, [host.parts])
   const jump = (run: RunView) => <JumpButton run={run} host={host} partName={partName} onSaid={setJumpSaid} />
 
-  const read = useCallback(() => {
-    api.runs().then(
-      (got) => {
-        setOverview(got)
-        setSaid(null)
-        setReadFailed(false)
-        setSeenAt(now())
-      },
-      (error: unknown) => {
-        setReadFailed(true)
-        setSaid(error instanceof Error ? error.message : String(error))
-      },
-    )
+  /* The CPU chart's points: the last few minutes as the stream opens, then each new look, pushed. */
+  const [points, setPoints] = useState<Point[]>([])
+  const drawOverview = useCallback(
+    (got: Overview) => {
+      setOverview(got)
+      setSaid(null)
+      setReadFailed(false)
+      setSeenAt(now())
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api])
+    [],
+  )
+  const failed = useCallback((error: unknown) => {
+    setReadFailed(true)
+    setSaid(error instanceof Error ? error.message : String(error))
+  }, [])
 
-  /* Read when the server says the queue changed, never on a clock; the stream says so once as it
-     opens, so this is also the first read, and again whenever the page is shown after being hidden. */
-  useEffect(() => api.changes(read), [api, read])
+  /* The queue and the machine as the server pushes them, never asked on a clock: the stream sends the
+     whole as it opens (and again whenever the page is shown after being hidden), then every change. */
+  const [follows, setFollows] = useState(0)
+  useEffect(
+    () => api.follow({ overview: drawOverview, points: setPoints, point: (one) => {
+        setPoints((was) => kept(was, one))
+        /* The sampler's look carries the Space runs chart forward: it has no clock of its own. */
+        spaceRunsTick(one.at)
+      }, failed }),
+    [api, drawOverview, failed, follows, spaceRunsTick],
+  )
+  /* The cover's Retry: follow the stream again, which sends the whole as it opens. */
+  const read = useCallback(() => setFollows((n) => n + 1), [])
 
   /* The Inbox: every run of the last day, filed under its own project, quietly: nothing needs the person. */
   const { activity } = host
@@ -130,16 +147,7 @@ export function Screen({
     if (overview && host.where === 'hosted') activity(inboxItems(overview.runs, now()))
   }, [activity, overview, host.where, now])
 
-  const act = (done: Promise<Overview>) =>
-    done.then(
-      (got) => {
-        setOverview(got)
-        setSaid(null)
-        setReadFailed(false)
-        setSeenAt(now())
-      },
-      (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
-    )
+  const act = (done: Promise<Overview>) => done.then(drawOverview, (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)))
 
   const runs = useMemo(() => {
     const all = overview?.runs ?? []
@@ -180,7 +188,7 @@ export function Screen({
      what went wrong, so a container folded to its header and footer still says them. An older host
      draws no footer, and the page keeps saying what went wrong itself. */
   const drawsFooter = host.where === 'hosted' && host.drawsFooter === true
-  const footerSaid = drawsFooter && !cover ? JSON.stringify(footerItems(lost ? { runs: [], machine: null, trouble: unreachableSaid(seenAt, now()), leases: [] } : { runs, machine: overview?.machine ?? null, trouble: said, leases: overview?.leases ?? [] })) : null
+  const footerSaid = drawsFooter && !cover ? JSON.stringify(footerItems(lost ? { runs: [], machine: null, points: [], trouble: unreachableSaid(seenAt, now()), leases: [] } : { runs, machine: overview?.machine ?? null, points, trouble: said, leases: overview?.leases ?? [] })) : null
   const { footer } = host
   useEffect(() => {
     if (footerSaid) footer?.(JSON.parse(footerSaid))
@@ -203,10 +211,10 @@ export function Screen({
 
   return (
     <div data-kehikot-page ref={root} className="flex h-screen min-w-0 flex-col text-sm" data-level={level}>
-      {host.where === 'unhosted' ? (
+      {headerFallbackShows(host, { whileListening: false }) ? (
         <header className="flex min-h-9 shrink-0 items-center gap-2 border-b px-2">
           <span className="text-xs font-medium">Queue</span>
-          <HeaderMenus items={items} onPress={onPress} />
+          <HeaderFallback host={host} items={items} onPress={onPress} align="left" className="relative shrink-0" />
         </header>
       ) : null}
       <main data-kehikot-scroll className={`flex min-h-0 flex-1 flex-col overflow-auto ${level === 'glance' || level === 'list' ? 'gap-2 p-2' : 'gap-3 p-3'}`}>
@@ -221,8 +229,8 @@ export function Screen({
               </p>
             ) : null}
             <div className={`flex min-h-0 flex-col ${level === 'glance' || level === 'list' ? 'gap-2' : 'gap-3'} ${lost ? 'opacity-50 grayscale' : ''}`} data-stale={lost ? 'true' : undefined} data-testid="numbers">
-            {overview ? <Glance runs={runs} machine={overview.machine} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
-            {overview && level === 'full' ? <MachineLine overview={overview} /> : null}
+            {overview ? <Glance runs={runs} machine={overview.machine} points={points} spaceRuns={spaceRunsPoints} now={now()} onOpen={(key) => void openSetting(key)} width={given ? given.width - (level === 'glance' || level === 'list' ? 16 : 24) : undefined} /> : null}
+            {overview && level === 'full' ? <MachineLine overview={overview} now={points.at(-1) ?? null} /> : null}
             {jumpSaid ? (
               <p className="text-muted-foreground text-xs" role="status" data-testid="jump-said">
                 {jumpSaid}
@@ -262,6 +270,7 @@ export function Screen({
             <Group title="Running" runs={running} compact={level === 'list'}>
               {(run) => row(run, <Cancel run={run} onCancel={() => void act(api.cancel(run.id))} />)}
             </Group>
+            <SpaceRuns runs={spaceRuns} points={spaceRunsPoints} compact={level === 'list'} onCancel={cancelStart} />
             <Leases leases={leased} most={overview?.machine.leasesMost ?? null} compact={level === 'list'} onStop={(id) => void act(api.release(id))} />
             <Group
               title="Finished"
@@ -297,11 +306,11 @@ export function Screen({
   )
 }
 
-function MachineLine({ overview }: { overview: Overview }) {
+function MachineLine({ overview, now }: { overview: Overview; now: Point | null }) {
   const { machine } = overview
   return (
     <p className="text-muted-foreground text-xs" data-testid="machine">
-      {machine.cores} cores · {busySaid(machine)} · at most {machine.most} at once{perKindSaid(machine.perKind)} · nothing new above {Math.round(100 - machine.idleAbove)}% CPU busy or at critical memory pressure, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
+      {now ? busySaid(now) : `${machine.cores} cores`} · at most {machine.most} at once{perKindSaid(machine.perKind)} · {Math.round(machine.idleAbove)}% kept free for you; a run waits for its own cores on top, or at critical memory pressure, except after {machine.waitMinutes} min waiting · change in Kehikot’s Settings › Modules
     </p>
   )
 }
@@ -321,7 +330,7 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
   return (
     <section aria-label="Dev servers" className={`flex flex-col ${compact ? 'gap-0.5' : 'gap-1'}`} data-testid="leases">
       <h2 className="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">
-        Dev servers ({leases.length}{most !== null ? ` of ${most}` : ''})
+        {leasesSaid(leases, most)}
       </h2>
       <ul className={`flex flex-col ${compact ? 'gap-0' : 'gap-1'}`}>
         {leases.map((lease) => (
@@ -331,14 +340,19 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
               <span className="min-w-0 flex-1 truncate font-medium" title={lease.argv.join(' ')}>
                 {lease.label}
               </span>
-              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">:{lease.port}</span>
+              {lease.person ? (
+                <span className="text-muted-foreground shrink-0 text-xs" title="You pressed for this one: it is yours, and does not count against the dev servers agents may lease." data-lease-person>
+                  yours
+                </span>
+              ) : null}
+              <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{portsSaid(lease)}</span>
               <Button variant="ghost" size="sm" className="size-6 p-0" aria-label={`Stop the dev server “${lease.label}”`} onClick={() => onStop(lease.id)}>
                 <X className="size-3" />
               </Button>
             </div>
             {compact ? null : (
               <p className="text-muted-foreground mt-0.5 text-xs break-words">
-                localhost:{lease.port} · leased by {whoAsked(lease.asker)} · until {short(lease.until)}
+                localhost:{(lease.ports ?? [lease.port]).join(', ')} · {lease.person ? 'your press, not counted against agents' : `leased by ${whoAsked(lease.asker)}`} · until {short(lease.until)}
               </p>
             )}
           </li>
@@ -346,6 +360,25 @@ function Leases({ leases, most, compact, onStop }: { leases: LeaseView[]; most: 
       </ul>
     </section>
   )
+}
+
+/**
+ * The dev servers' heading (Jalez/kehikko#779): agents' leases against the limit they share, and the person's own
+ * presses beside it, never counted in it: "Dev servers (1 of 1, and 1 of yours)".
+ */
+export function leasesSaid(leases: readonly Pick<LeaseView, 'person'>[], most: number | null): string {
+  const yours = leases.filter((one) => one.person).length
+  const agents = leases.length - yours
+  const counted = `${agents}${most !== null ? ` of ${most}` : ''}`
+  return `Dev servers (${counted}${yours ? `, and ${yours} of yours` : ''})`
+}
+
+/** A lease's ports, short: `:5280`, or `:5280–5282` for several in a row, else each. */
+export function portsSaid(lease: Pick<LeaseView, 'port' | 'ports'>): string {
+  const ports = lease.ports ?? [lease.port]
+  if (ports.length === 1) return `:${ports[0]}`
+  const inRow = ports.every((port, at) => at === 0 || port === ports[at - 1]! + 1)
+  return inRow ? `:${ports[0]}–${ports.at(-1)}` : `:${ports.join(', :')}`
 }
 
 /** How many finished runs are listed before the rest fold into one line. */
@@ -437,6 +470,7 @@ function RunLine({ run, focused, onOpen }: { run: RunView; focused: boolean; onO
         {/* A label is the asker's words: text, never markup. */}
         <span className="min-w-0 flex-1 truncate" title={run.state === 'queued' && run.waiting ? run.waiting : undefined}>
           {run.label}
+          {run.state === 'running' && run.over ? <span className="text-amber-700 dark:text-amber-400" data-testid="over-line"> · over its time limit</span> : null}
           {run.state === 'running' && run.idleSince != null ? <span className="text-amber-700 dark:text-amber-400" data-testid="idle-line"> · idle in its slot</span> : null}
           {run.state === 'queued' ? <span className="text-muted-foreground"> · {whoAsked(run.asker)}</span> : null}
         </span>
@@ -500,6 +534,11 @@ function RunRow({
           {expected ? ` · ${expected}` : ''}
         </p>
       )}
+      {run.state === 'running' && run.over ? (
+        <p className="text-amber-700 dark:text-amber-400 mt-0.5 text-xs break-words" data-testid="over">
+          {overSaid(run.kind, run.over, now)}
+        </p>
+      ) : null}
       {run.state === 'running' && run.idleSince != null ? (
         <p className="text-amber-700 dark:text-amber-400 mt-0.5 text-xs break-words" data-testid="idle">
           {idleSaid(run.idleSince, now)}
@@ -570,6 +609,7 @@ function RunDrawer({ run, api, jump, jumpSaid, onCancel }: { run: RunView; api: 
             {origin?.branch ? ` · branch ${origin.branch}` : ''}
           </p>
           {run.why ? <p>{run.why}</p> : null}
+          {run.state === 'running' && run.over ? <p data-testid="drawer-over">{overSaid(run.kind, run.over, Date.now())}</p> : null}
           {run.state === 'running' && run.idleSince != null ? <p data-testid="drawer-idle">{idleSaid(run.idleSince, Date.now())}</p> : null}
           {run.expect === 'fail' ? <p>{run.state === 'failed' ? 'It failed, as expected.' : run.state === 'passed' ? 'It passed, but it was expected to fail.' : 'It is expected to fail.'}</p> : null}
           {jumpSaid ? <p role="status">{jumpSaid}</p> : null}

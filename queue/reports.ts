@@ -1,3 +1,5 @@
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+
 import { LIMITS } from 'kehikot-module-protocol'
 
 import type { Run } from './queue.ts'
@@ -15,19 +17,26 @@ import type { Run } from './queue.ts'
  * - Never a backlog: a run that ended more than `STALE_MS` before it could be told (the queue restarted, the
  *   host was away) is not told by itself; all such runs are folded into one line of counts. Past
  *   `GIVE_UP_MS` it is dropped.
- * - A report the host could not take is tried again after `RETRY_MS`, `TRIES` times in all; one the host says
- *   it cannot deliver (no such session, a host too old) is dropped.
+ * - A report the host could not take (Kehikot away: an update, a restart) is tried again after `RETRY_MS`, then
+ *   twice as long each time up to `RETRY_MOST_MS`, until the run is `GIVE_UP_MS` old, so an outage of minutes
+ *   does not lose it; one the host says it cannot deliver (no such session, a host too old) is dropped.
  * - The host delivers it as any message, so the person's setting "Messages wake an idle session" decides
  *   whether it is typed in at all.
  *
- * Memory only: a report is a courtesy, never the only place a result is kept.
+ * Kept on disk (`file`, in the queue's own folder) while it waits, so a restart of Queue does not lose a report
+ * that was due: above all the one that says a run was dropped for good. Still a courtesy: the run's result is
+ * kept in the queue either way.
  */
 export const READ_WINDOW_MS = 60_000
 export const GATHER_MS = 10_000
 export const STALE_MS = 5 * 60_000
 export const GIVE_UP_MS = 30 * 60_000
 export const RETRY_MS = 30_000
-export const TRIES = 3
+/** The longest wait between two tries of a report the host did not take. */
+export const RETRY_MOST_MS = 5 * 60_000
+
+/** When a report the host did not take is tried again, after `tries` tries. */
+export const retryAfter = (tries: number): number => Math.min(RETRY_MS * 2 ** tries, RETRY_MOST_MS)
 
 export type Told = 'told' | 'refused' | 'gone'
 type Pending = { run: Run; due: number; tries: number }
@@ -40,6 +49,8 @@ export type ReportsOptions = {
   windowMs?: number
   /** Set a timer; the default is an unref'd `setTimeout`. */
   later?: (then: () => void, ms: number) => { cancel(): void }
+  /** Where the reports waiting to be told are kept, so a restart keeps them; absent: memory only (tests). */
+  file?: string
 }
 
 const outcomeOf = (run: Pick<Run, 'state'>): string =>
@@ -101,19 +112,52 @@ export class Reports {
         timer.unref?.()
         return { cancel: () => clearTimeout(timer) }
       })
+    /* What was waiting to be told when Queue last stopped: told as it comes due, as if Queue had not stopped. */
+    for (const one of this.#kept()) this.#pending.set(one.run.id, one)
+    this.#schedule()
+  }
+
+  #kept(): Pending[] {
+    if (!this.options.file) return []
+    try {
+      const parsed = JSON.parse(readFileSync(this.options.file, 'utf8')) as { pending?: unknown }
+      if (!Array.isArray(parsed.pending)) return []
+      return parsed.pending.filter(
+        (one): one is Pending =>
+          !!one && typeof one === 'object' && typeof (one as Pending).due === 'number' && typeof (one as Pending).tries === 'number' && typeof (one as Pending).run?.id === 'string' && typeof (one as Pending).run?.asker?.token === 'string',
+      )
+    } catch {
+      return []
+    }
+  }
+
+  /** Keep what waits to be told, beside the runs (written whole, then renamed, as `runs.json` is). */
+  #keep(): void {
+    const file = this.options.file
+    if (!file) return
+    try {
+      const temporary = `${file}.${process.pid}.tmp`
+      writeFileSync(temporary, `${JSON.stringify({ version: 1, pending: [...this.#pending.values()] })}\n`, { mode: 0o600 })
+      renameSync(temporary, file)
+    } catch {
+      /* A courtesy: a folder that went away (a test's scratch) is not an error. */
+    }
   }
 
   /** A run ended. Held for its read window unless somebody was waiting on it, or it was asked with no place. */
   ended(run: Run, watched: boolean): void {
     if (watched || !run.asker.token) return
     this.#pending.set(run.id, { run, due: this.#clock() + this.#window, tries: 0 })
+    this.#keep()
     this.#schedule()
   }
 
   /** Somebody read this run's result, or waits on it: its report, if one is held, is taken back. */
   read(id: string): void {
     this.#inFlight.delete(id)
-    if (this.#pending.delete(id) && this.#pending.size === 0) this.#unschedule()
+    if (!this.#pending.delete(id)) return
+    this.#keep()
+    if (this.#pending.size === 0) this.#unschedule()
   }
 
   /** The runs whose report is held, for tests and the status. */
@@ -171,12 +215,13 @@ export class Reports {
         }
         /* Not taken: tried again later, unless read meanwhile or the host does not know the session. */
         for (const one of due) {
-          if (told === 'refused' && one.tries + 1 < TRIES && this.#inFlight.has(one.run.id)) this.#pending.set(one.run.id, { run: one.run, due: this.#clock() + RETRY_MS, tries: one.tries + 1 })
+          if (told === 'refused' && this.#inFlight.has(one.run.id)) this.#pending.set(one.run.id, { run: one.run, due: this.#clock() + retryAfter(one.tries), tries: one.tries + 1 })
           this.#inFlight.delete(one.run.id)
         }
       }
     } finally {
       this.#sending = false
+      this.#keep()
       this.#schedule()
     }
   }

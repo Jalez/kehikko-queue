@@ -1,5 +1,5 @@
 import { heldBy, IDLE_DEFAULT, type Busy } from './busy.ts'
-import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
+import { coresFor, KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
 
 /**
  * When a queued run starts. Pure: the queue hands in what is waiting, what is running, how busy the
@@ -8,9 +8,10 @@ import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
  *  - At most `most` heavy runs at once, and of each limited kind at most its own limit
  *    (`perKind`: one typecheck, one e2e, two test suites…), machine-wide. A run whose kind is full
  *    waits; the next one in line whose kind has room starts instead.
- *  - No new run while the CPU is less than `idleAbove` percent idle, or memory pressure is critical;
- *    at memory pressure `warn`, no more than half of `most` (`heldBy`). The machine is busy with
- *    something, often runs that are not in this queue. The load average decides nothing: on macOS it
+ *  - No new run while fewer cores' worth are free than it needs (`coresFor` its kind; free is idle less
+ *    the `idleAbove` percent the person keeps), or memory pressure is critical; at memory pressure
+ *    `warn`, no more than half of `most` (`heldBy`). The machine is busy with something, often runs
+ *    that are not in this queue. The first in line decides: a small run never jumps a big one. The load average decides nothing: on macOS it
  *    counts threads waiting on the disk, and stood far above the cores while the CPU was mostly idle.
  *  - But never forever: a run that has waited `waitMs` starts when a slot is free, however busy.
  *    The oldest such run goes first.
@@ -21,12 +22,14 @@ import { KIND_WORDS, limitOf, type Kind, type Limited } from './kinds.ts'
 export interface Capacity {
   /** How many runs at once. */
   most: number
-  /** The percent of CPU idle below which nothing new starts (until a run has waited `waitMs`). */
+  /** The percent of the computer kept free for the person: a run starts while its own cores are free on top of it (until it has waited `waitMs`). */
   idleAbove: number
   /** How long a run waits for the machine to ease before it starts anyway, in ms. */
   waitMs: number
   /** How many of each limited kind (`limitOf`) may run at once; a kind absent, or 0, has no limit of its own. */
   perKind?: Partial<Record<Limited, number>>
+  /** How long a waiting app restart waits for the runs running before it goes anyway, in ms (issue #85); absent: `RESTART_WAIT_MS`. */
+  restartWaitMs?: number
 }
 
 export interface Waiting {
@@ -88,10 +91,21 @@ export type Decision = { start: string; overdue: boolean } | { start: null; why:
 export const RESTART_KIND = 'restart'
 
 /**
+ * How long an app restart waits for the runs running before it goes anyway (issue #85): a run that never
+ * ends must not hold the whole queue behind it. What is running then carries on through the restart in
+ * its own process group, and is picked up again after it (`queue/runner.ts`).
+ */
+export const RESTART_WAIT_MS = 20 * 60_000
+
+/** When a restart asked for at `queuedAt` goes, however many runs are still running. */
+export const restartGoesAt = (queuedAt: number, capacity: Capacity): number => queuedAt + (capacity.restartWaitMs ?? RESTART_WAIT_MS)
+
+/**
  * An app restart waiting in the queue is a barrier (protocol 2.110.0): the runs ahead of it go as
  * ever, nothing behind it starts (the restart would cut it off), and it goes itself once nothing is
  * ahead of it and nothing is running, however busy (it runs nothing). It never waits on a
- * sleeping run: the queue stops a run idle in its slot whatever waits (issue #60, `queue/queue.ts`).
+ * sleeping run: the queue stops a run idle in its slot whatever waits (issue #60, `queue/queue.ts`);
+ * and it waits for a working one only until `restartGoesAt` (issue #85).
  */
 export function decide(waiting: readonly Waiting[], running: number | readonly Running[], busy: Busy, now: number, capacity: Capacity): Decision {
   const runs = asRuns(running)
@@ -100,12 +114,16 @@ export function decide(waiting: readonly Waiting[], running: number | readonly R
   /* The app restart has gone: nothing starts for it to cut off. */
   if (runs.some((one) => one.kind === RESTART_KIND)) return { start: null, why: 'Kehikot is restarting.' }
   const barrier = order.findIndex((one) => one.kind === RESTART_KIND)
-  if (barrier === 0) return runs.length === 0 ? { start: order[0]!.id, overdue: false } : { start: null, why: `The app restart waits for ${restartWaitsOn(runs, 0, now)} to finish.` }
+  if (barrier === 0) {
+    if (runs.length === 0) return { start: order[0]!.id, overdue: false }
+    if (now >= restartGoesAt(order[0]!.queuedAt, capacity)) return { start: order[0]!.id, overdue: true }
+    return { start: null, why: `The app restart waits for ${restartWaitsOn(runs, 0, now)} to finish.` }
+  }
   if (barrier > 0) waiting = order.slice(0, barrier)
   if (runs.length >= capacity.most) return { start: null, why: `${runs.length} running, and ${capacity.most} at once is the most.` }
   const queue = ordered(waiting).filter((one) => !full(one, runs, capacity))
   if (!queue.length) return { start: null, why: 'Every waiting run\'s kind is running as many at once as it may.' }
-  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most)
+  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most, coresFor(queue[0]!.kind))
   if (held === null) return { start: queue[0]!.id, overdue: false }
   const overdue = queue.filter((one) => now - one.queuedAt >= capacity.waitMs).sort((a, b) => a.queuedAt - b.queuedAt || a.rank - b.rank)
   if (overdue.length) return { start: overdue[0]!.id, overdue: true }
@@ -126,17 +144,22 @@ export function waitingSaid(id: string, waiting: readonly Waiting[], running: nu
   const barrier = queue.findIndex((one) => one.kind === RESTART_KIND)
   if (me.kind === RESTART_KIND) {
     const before = at + runs.length
-    return before === 0 ? `${ahead}: restarts Kehikot now.` : `${ahead}: restarts Kehikot when ${restartWaitsOn(runs, at, now)} ${before === 1 ? 'finishes' : 'finish'}.`
+    if (before === 0) return `${ahead}: restarts Kehikot now.`
+    const when = `${ahead}: restarts Kehikot when ${restartWaitsOn(runs, at, now)} ${before === 1 ? 'finishes' : 'finish'}`
+    return at === 0 ? `${when}, or in ${minutes(restartGoesAt(me.queuedAt, capacity) - now)} anyway; what is running then carries on.` : `${when}.`
   }
-  /* Behind a restart that is itself waiting: said is what everything is behind, by name (issue #60). */
-  if (barrier >= 0 && at > barrier) return `${ahead}: waits behind the app restart, which would cut it off; the restart waits for ${restartWaitsOn(runs, barrier, now)}.`
+  /* Behind a restart that is itself waiting: said is what everything is behind, by name (issue #60), and when it goes anyway (issue #85). */
+  if (barrier >= 0 && at > barrier) {
+    const anyway = barrier === 0 ? `; the restart goes in ${minutes(restartGoesAt(queue[barrier]!.queuedAt, capacity) - now)} anyway` : ''
+    return `${ahead}: waits behind the app restart, which would cut it off; the restart waits for ${restartWaitsOn(runs, barrier, now)}${anyway}.`
+  }
   if (runs.length >= capacity.most) return `${ahead}: waiting for one of the ${runs.length} running to finish (${capacity.most} at once).`
   const room = kindRoom(me.kind, runs, capacity)
   if (room && room.now >= room.most) {
     const words = KIND_WORDS[room.limit as Kind]
     return `${ahead}: waiting for the ${room.now === 1 ? `${words} run` : `${room.now} ${words} runs`} running to finish (${room.most} ${words} at once).`
   }
-  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most)
+  const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most, coresFor(me.kind))
   if (held !== null) {
     const anyway = Math.max(0, me.queuedAt + capacity.waitMs - now)
     return `${ahead}: held: ${held}; starts when it eases, or in ${minutes(anyway)} anyway.`

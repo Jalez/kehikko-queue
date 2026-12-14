@@ -2,8 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { Screen } from '../src/app.tsx'
-import { streams } from './streams.ts'
-import type { Api, Overview } from '../src/wire/api.ts'
+import { aPoint, streams } from './streams.ts'
+import { forgetHeld, heard, type Api, type Following, type Overview, type Pushed } from '../src/wire/api.ts'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { aRun } from './inbox.test.ts'
 
@@ -24,12 +26,12 @@ const host = (over: Partial<Host> = {}): Host => ({
   ...over,
 })
 
-const machine = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
+const machine = { cores: 12, most: 2, idleAbove: 30, waitMinutes: 10 }
 
 function fakeApi(runs: Overview['runs']) {
   const said: string[] = []
   const api: Api = {
-    ...streams().api,
+    ...streams([aPoint(62)]).api,
     runs: async () => ({ runs, machine }),
     output: async (id) => ({ text: `output of ${id}\n<b>not markup</b>`, next: 10, size: 10 }),
     cancel: async (id) => {
@@ -96,7 +98,7 @@ describe('the Queue page', () => {
     /* No output is open inline, whatever the state: each row has an Output button and the drawer is closed. */
     expect(screen.queryAllByTestId('output')).toHaveLength(0)
     expect(screen.getAllByRole('button', { name: /^Output of / })).toHaveLength(3)
-    expect(screen.getByTestId('machine').textContent).toContain('12 cores · CPU 38% busy · load 3.2 · memory pressure normal · at most 2 at once')
+    expect(screen.getByTestId('machine').textContent).toContain('4.6 of 12 cores busy (38%) · load 3.2 · memory pressure normal · at most 2 at once')
   })
 
   test('finished: the latest ten, failing ones first among them; the rest folded into one line that unfolds on a press', async () => {
@@ -206,7 +208,7 @@ describe('the page is told, never asks on a clock', () => {
       expect(reads.output).toEqual([0, 4])
       expect(screen.getByTestId('output').textContent).toBe('x'.repeat(10))
 
-      /* The queue changed (queue_run, queue_cancel, a run finishing): one read. */
+      /* The queue changed (queue_run, queue_cancel, a run finishing): one push (the test's stream builds it from `runs`). */
       await act(async () => told.tell())
       await settle()
       expect(reads.runs).toBe(2)
@@ -218,6 +220,55 @@ describe('the page is told, never asks on a clock', () => {
     } finally {
       globalThis.setInterval = realInterval
     }
+  })
+})
+
+describe('the stream carries the change: the page makes no timed requests', () => {
+  test('the queue and the CPU are drawn from what the stream pushes; the page reads nothing, on news or on a clock', async () => {
+    forgetHeld()
+    const run = aRun({ id: 'u1', state: 'running', finishedAt: null, exit: null, label: 'unit' })
+    const added = aRun({ id: 'w1', state: 'queued', startedAt: null, finishedAt: null, exit: null, position: 1, label: 'waits' })
+    let on: Following | null = null
+    const requests: string[] = []
+    const asked = (what: string) => async () => (requests.push(what), { runs: [], machine })
+    const api: Api = {
+      follow: (following) => ((on = following), () => (on = null)),
+      runs: asked('runs'),
+      output: async () => (requests.push('output'), { text: '', next: 0, size: 0 }),
+      outputChanges: () => () => {},
+      cancel: asked('cancel'),
+      move: asked('move'),
+      release: asked('release'),
+    }
+    const push = (event: Pushed) => act(async () => heard(event, on!, api.runs))
+    const realInterval = globalThis.setInterval
+    let intervals = 0
+    globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => (intervals++, realInterval(...args))) as typeof setInterval
+    try {
+      render(<Screen host={host()} api={api} now={() => 5000} box={{ width: 380, height: 700 }} />)
+      await push({ feed: { token: 1, full: true, runs: [run], order: ['u1'], machine, leases: [] }, points: [aPoint(62, { at: 1000 })] })
+      expect(screen.getByText('unit')).toBeTruthy()
+      expect(screen.getByTestId('tile-load-value').textContent).toBe('38%')
+      /* A change: only the new run travels, and the page draws it. A new look at the CPU: the number moves. */
+      await push({ feed: { token: 2, full: false, runs: [added], gone: [], order: ['w1', 'u1'] } })
+      await push({ point: aPoint(20, { at: 3000 }) })
+      expect(screen.getByText('waits')).toBeTruthy()
+      expect(screen.getByTestId('tile-load-value').textContent).toBe('80%')
+      await act(async () => void (await new Promise((done) => setTimeout(done, 2100))))
+      expect(requests).toEqual([])
+      expect(intervals).toBe(0)
+      /* Only a change that cannot be applied (a run it was never sent) makes the page read, once. */
+      await push({ feed: { token: 3, full: false, runs: [], gone: [], order: ['zz', 'u1'] } })
+      expect(requests).toEqual(['runs'])
+    } finally {
+      globalThis.setInterval = realInterval
+      forgetHeld()
+    }
+  })
+
+  test('no file of the page sets a timer to read the queue', () => {
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((one) => (one.isDirectory() ? files(join(dir, one.name)) : [join(dir, one.name)]))
+    for (const file of files(join(import.meta.dir, '..', 'src')).filter((one) => /\.tsx?$/.test(one))) expect(readFileSync(file, 'utf8')).not.toMatch(/setInterval\(/)
   })
 })
 
@@ -252,7 +303,7 @@ describe('opening a run', () => {
 
 
 describe('a queue out of reach is never drawn as zero (issue #47)', () => {
-  const idle = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
+  const idle = { cores: 12, most: 2, idleAbove: 30, waitMinutes: 10 }
 
   test('the server stops answering after a read: the last numbers stay, greyed, with a sentence and their age', async () => {
     let t = 10 * 60_000

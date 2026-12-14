@@ -7,7 +7,7 @@ import { LIMITS } from 'kehikot-module-protocol'
 
 import { mcp, noticeFor } from '../doors.ts'
 import { Queue, type Ask, type Run } from '../queue/queue.ts'
-import { GATHER_MS, GIVE_UP_MS, READ_WINDOW_MS, Reports, RETRY_MS, STALE_MS, TRIES, awaySaid, countsSaid, type Told } from '../queue/reports.ts'
+import { GATHER_MS, GIVE_UP_MS, READ_WINDOW_MS, Reports, RETRY_MOST_MS, RETRY_MS, STALE_MS, awaySaid, retryAfter, countsSaid, type Told } from '../queue/reports.ts'
 
 /*
  * A run's report goes to the session that asked only when nobody read the result: never for a run
@@ -156,15 +156,28 @@ describe('never a backlog', () => {
     expect(h.sent).toEqual([])
     expect(h.reports.held()).toEqual([])
   })
-  test('a report the host did not take is tried again a few times, then dropped; one it cannot deliver is dropped at once', async () => {
+  test('a report the host did not take is tried again, waiting twice as long each time, until the run is too old; one it cannot deliver is dropped at once', async () => {
     const h = harness('refused')
-    const run = runOf()
+    const run = runOf({}, 1_000_000)
     h.reports.ended(run, false)
     await h.pass(READ_WINDOW_MS)
     expect(h.sent).toHaveLength(1)
-    await h.pass(RETRY_MS * (TRIES + 2))
-    expect(h.sent).toHaveLength(TRIES)
+    /* Kehikot away for its update (about 3 minutes): tried after 30 s, 60 s and 120 s, so still told when it is back. */
+    await h.pass(retryAfter(0) + retryAfter(1) + retryAfter(2))
+    expect(h.sent).toHaveLength(4)
+    expect([retryAfter(0), retryAfter(1), retryAfter(2), retryAfter(9)]).toEqual([RETRY_MS, 2 * RETRY_MS, 4 * RETRY_MS, RETRY_MOST_MS])
+    h.answer('told')
+    await h.pass(retryAfter(3))
+    expect(h.sent).toHaveLength(5)
     expect(h.reports.held()).toEqual([])
+
+    const late = harness('refused')
+    late.reports.ended(runOf({}, 1_000_000), false)
+    await late.pass(GIVE_UP_MS + RETRY_MOST_MS * 2)
+    expect(late.reports.held()).toEqual([])
+    const tries = late.sent.length
+    await late.pass(RETRY_MOST_MS * 3)
+    expect(late.sent).toHaveLength(tries)
 
     const g = harness('gone')
     g.reports.ended(runOf(), false)

@@ -13,9 +13,12 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   build or a task is published to other modules as `other`.
 
 - **When a run starts.** At most a few at once (Settings › Modules › Queue › *Runs at once*;
-  automatic is one per six cores, 2 on a 12-core Mac). No new run starts while less of the CPU is idle
-  than *Start new runs while CPU idle is at least* (automatic: 30%, over the last few seconds), or while
-  macOS reports critical memory pressure; at a memory-pressure warning, only half of Runs at once start.
+  automatic is one per six cores, 2 on a 12-core Mac). A run starts only while enough cores are free for
+  it: two cores' worth for tests, builds, pushes and e2e tests, one for a typecheck, a task or a review,
+  on top of the share of the computer kept free for you (*Keep free for you*, automatic: 15%). macOS
+  cannot pin work to a core, so this is cores' worth of idle time across all cores, measured from
+  `os.cpus()` between two looks a few seconds apart. Nothing new starts while macOS reports critical
+  memory pressure; at a memory-pressure warning, only half of Runs at once start.
   The 1-minute load average is shown but decides nothing: on macOS it counts threads waiting on the
   disk, and stood far above the cores while the CPU was mostly idle. A run that has waited *Start
   anyway after* (10 minutes) starts as soon as a slot is free, oldest first, so nothing waits forever.
@@ -23,19 +26,30 @@ Now each run waits in Queue and starts when there is room; whoever asked waits f
   and cancel any run, on the page.
 - **At a glance.** The top of the page is two tiles, each a number in words and a small live chart:
   Waiting (how many runs are in line right now, with the running as a second, dashed line; the last
-  30 minutes) and CPU (how busy the CPU is against the limit above which new runs wait, the load beside
-  it as a number; the last 5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
+  30 minutes) and Whole computer (every core as its own band, each its share of the whole computer, stacked
+  to the total; "4.6 of 12 cores busy"; the dashed line where the share kept free for you begins; why the
+  next run waits, "1 core free, needs 2"; measured every 2 s while the page is open; the last 5 minutes). The latest results are in the footer and the list, not a chart. A short container shows only these.
 - **More as the container grows.** Narrow or short, one line per run, which opens its drawer (details,
   output, cancel). With room, each run's row with its kind, the jump into where it came from, its
   buttons and its output; roomier still, the session and epic it came from, the change or issue it is
   for, how long it waited and ran, and the machine's limits in words. It follows the container's own
   size, not the window's.
+- **Space runs.** The runs spaces started in every project Kehikot knows, as it holds them (protocol
+  2.168.0, `spaces.runs { everywhere: true }`; an older Kehikot gives the open project's), each labelled with its project: each one at work (its title, space, conversation and since when) and each
+  start waiting for one of your limits (its place in line, title, why, such as "at-work limit full ·
+  7 of 7", and since when), with Cancel. It is read again only when Kehikot says spaces changed, never
+  on a clock, and Cancel is sent only when you press it. Nothing is shown when nothing runs or waits,
+  or from a Kehikot too old to answer. Their chart over time is the third tile of the row at the top, beside Waiting and Whole computer (three across when wide, two with it under them, one per row narrow): at work (the area) and waiting (the dashed line) over the Whole computer chart's five minutes, with the at-work limit as a dashed rule. A point is recorded at each read and carried forward at the CPU sampler's tick while that runs; the chart has no clock of its own.
 - **The Inbox, quietly.** Every run of the last day is in Kehikot's Inbox under its project and the
   place it was asked from, as low-priority news: waiting and running runs are working, and a run that
   ended is done, passed or failed. No result ever asks for your attention; whether it passed is in
   its line and on this page. Opening one from the Inbox shows that run here, with its output open.
 - **Run results for other modules.** Each project's runs are published as the protocol's run results
   (2.27.0), so a module showing a change can show whether its checks pass, without either naming the other.
+- **Your tools, as your terminal finds them.** A run gets your login shell's environment (read once, and again
+  when a shell startup file changed), and runs through `mise exec --` where the project pins its tool versions
+  (mise.toml or .tool-versions). A program not found, or vitest run without Node, is said with the tool
+  and the PATH it ran with.
 - **Pass or fail is the command's own.** The command runs as given, in the folder it was asked in,
   with the caller's environment less anything that looks like a secret, and its exit code passes
   through unchanged.
@@ -221,10 +235,17 @@ run of its own, "app restart": the runs ahead go first, nothing behind it starts
 cut it off), and when nothing is running it tells Kehikot to go. Cancel it here and Kehikot does not
 restart. Nothing running or waiting: Kehikot restarts at once. Its line, and the line of every run
 behind it, names the runs it waits for, so whoever reads it knows what to cancel.
+It waits for running runs at most 20 minutes, then goes anyway: what is still running carries on
+through the restart in its own process group. A restart held from before Kehikot last restarted is
+dropped when Queue starts again, saying the version Kehikot is already on.
 
 **Nothing waits on a sleeping run.** A run whose processes have used almost no CPU, and that has written no output, for the idle
 threshold (5 minutes) frees its slot by itself, whatever waits for it: it is stopped with its process
 group, says "Stopped: idle in its slot for N min", and its session is told.
+
+**Nor on one that never ends.** Every kind has a time limit (tests and builds an hour, a typecheck
+half an hour, e2e tests an hour and a half, a task three hours). A run past it is marked "Over its
+time limit" here, in `queue_status` and in the Inbox, and stopped five minutes later; its session is told.
 
 ## Development
 

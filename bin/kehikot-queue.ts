@@ -69,16 +69,20 @@
  * When Kehikot restarts, Queue is away for a while. A Queue that is registered here and has run
  * before is waited for, up to KEHIKOT_QUEUE_PATIENCE seconds (20), before anything runs outside
  * it: a guard's rewrite is then queued as soon as Queue answers again, not run unguarded. Only
- * when it never answers does the command run here, and this says so. A run being followed when
+ * when it never answers does the command run here, and this says so; even then a few at a time, never
+ * every session at once (`outside`, `local-slots.ts`). A run being followed when
  * Queue goes away is found again wherever Queue comes back.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { cpus, homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 
 import { escaped, planOf } from './guard-plan.ts'
 import { refusalFor } from './waiting.ts'
+import { slotsRule, takeSlot } from './local-slots.ts'
+import { loginEnv, missingToolSaid, withLogin, withTools } from './tool-env.ts'
+import { coresFor } from '../queue/kinds.ts'
 
 const ID = 'kehikot.queue'
 const TOKEN_HEADER = 'x-kehikot-queue-token'
@@ -216,6 +220,12 @@ export function patienceOf(env: Env = process.env): number {
 /** How many times a run cancelled by Queue restarting is asked for again before it runs here instead. */
 export const AGAIN_MOST = 3
 
+/**
+ * How long a run being followed waits for a Queue that went away before giving up on it: longer than Kehikot
+ * takes to update and restart (about 3 minutes, Jalez/kehikko#765), so an update does not drop a queued run.
+ */
+export const AWAY_MOST_MS = 10 * 60_000
+
 /** How often a Queue that is away is looked for again while it is waited for. */
 const LOOK_EVERY_MS = 1000
 
@@ -344,16 +354,42 @@ export function parse(args: string[], env: Env = process.env): Parsed | string {
 }
 
 /** Run the command here, now, as if the queue were not there, and exit with its code. */
-export function direct(argv: string[], why: string, inside = false): Promise<number> {
+export function direct(argv: string[], why: string, inside = false, env: Env = process.env): Promise<number> {
   SAY(inside ? `${why} Running it here, now.` : `${why} Running it here, now, outside the queue.`)
+  /* As Queue runs it (#793): the person's login-shell environment, and the project's pinned tools through mise. */
+  const login = loginEnv(env)
+  if (login.why) SAY(login.why.replace("Queue's own", "this shell's"))
+  const runEnv = withLogin(env, login)
+  const tools = withTools(argv, process.cwd(), runEnv)
+  if (tools.said) SAY(tools.said)
+  const missing = (code: number) => {
+    const said = missingToolSaid(code, '', argv, runEnv.PATH ?? '')
+    if (said) SAY(said)
+    return code
+  }
   return new Promise((done) => {
-    const child = spawn(argv[0]!, argv.slice(1), { stdio: 'inherit' })
+    const child = spawn(tools.argv[0]!, tools.argv.slice(1), { stdio: 'inherit', env: runEnv as NodeJS.ProcessEnv })
     child.on('error', (error) => {
       SAY(`could not run ${argv[0]}: ${error.message}`)
-      done(127)
+      done(missing(127))
     })
-    child.on('exit', (code, signal) => done(code ?? 128 + signalNumber(signal)))
+    child.on('exit', (code, signal) => done(missing(code ?? 128 + signalNumber(signal))))
   })
+}
+
+/**
+ * Run it here, outside the queue, but never with every other session at once (Jalez/kehikko#765): it first takes
+ * a slot of the local semaphore (`local-slots.ts`), sized to the rule Queue starts runs by, and gives it back
+ * when it ends.
+ */
+export async function outside(argv: string[], why: string, kind: string | undefined, env: Env = process.env): Promise<number> {
+  const dir = queueDir(env)
+  const slot = await takeSlot(join(dir, 'local-slots'), coresFor(kind), slotsRule(dir, cpus().length), { say: SAY })
+  try {
+    return await direct(argv, why)
+  } finally {
+    slot.release()
+  }
 }
 
 /** What stops a waiting CLI: Ctrl-C at a terminal, a tool's timeout or a closed shell without one. */
@@ -425,11 +461,11 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
   }
   if (env.KEHIKOT_QUEUE_RUN) return direct(parsed.argv, `This is already inside queued run ${env.KEHIKOT_QUEUE_RUN}, so it does not wait behind it.`, true)
   const { known, token } = addresses(env)
-  if (!known) return direct(parsed.argv, 'Queue is not registered on this computer.')
-  if (!token) return direct(parsed.argv, 'Queue has not run on this computer yet (no token).')
+  if (!known) return outside(parsed.argv, 'Queue is not registered on this computer.', parsed.kind, env)
+  if (!token) return outside(parsed.argv, 'Queue has not run on this computer yet (no token).', parsed.kind, env)
   const patience = patienceOf(env)
   const url = await locate(env, patience)
-  if (!url) return direct(parsed.argv, patience ? `Queue is not running (nothing answered for ${Math.round(patience / 1000)} s; if Kehikot is restarting, it is taking longer).` : 'Queue is not running (nothing answered).')
+  if (!url) return outside(parsed.argv, patience ? `Queue is not running (nothing answered for ${Math.round(patience / 1000)} s; if Kehikot is restarting, it is taking longer).` : 'Queue is not running (nothing answered).', parsed.kind, env)
   const headers = { 'content-type': 'application/json', [TOKEN_HEADER]: token }
   /* A stop asked for while the run is being queued is held, and acted on as soon as its id is known. */
   let stopAsked = false
@@ -468,7 +504,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
     })
     answer = (await response.json()) as typeof answer
   } catch (error) {
-    return stopAsked ? 130 : direct(parsed.argv, `Queue did not take the run (${error instanceof Error ? error.message : String(error)}).`)
+    return stopAsked ? 130 : outside(parsed.argv, `Queue did not take the run (${error instanceof Error ? error.message : String(error)}).`, parsed.kind, env)
   }
   if (stopAsked && !(answer.ok && answer.id && answer.key)) return 130
   /* The folder is not ready: running it here would fail the same way. Say why, and stop. */
@@ -476,7 +512,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
     for (const line of (answer.error ?? 'Not queued: the folder is not ready.').split('\n')) SAY(line)
     return 1
   }
-  if (!answer.ok || !answer.id || !answer.key) return direct(parsed.argv, `Queue did not take the run: ${answer.error ?? 'no reason given'}.`)
+  if (!answer.ok || !answer.id || !answer.key) return outside(parsed.argv, `Queue did not take the run: ${answer.error ?? 'no reason given'}.`, parsed.kind, env)
   const { id, key } = answer
   if (answer.dropped?.length) SAY(`left out of its environment as secret-looking: ${answer.dropped.join(', ')} (pass --keep-env NAME to keep one).`)
   for (const line of answer.warn ?? []) SAY(line)
@@ -505,7 +541,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
   /* Cancelled because Queue restarted before it started (Kehikot updating): asked for again in the
      Queue that came back, keeping its turn behind what runs there, instead of running here around it.
      A few times at most; then it runs here, as before. */
-  const instead = (why: string) => (/restarted before/.test(why) && again < AGAIN_MOST ? (SAY(`Queue restarted before ${id} started; asking for it again.`), queued(parsed, env, cwd, again + 1)) : direct(parsed.argv, why))
+  const instead = (why: string) => (/restarted before/.test(why) && again < AGAIN_MOST ? (SAY(`Queue restarted before ${id} started; asking for it again.`), queued(parsed, env, cwd, again + 1)) : outside(parsed.argv, why, parsed.kind, env))
   return follow(url, token, id, { expect: parsed.expect, instead, find: () => locate(env, 0, null) })
 }
 
@@ -582,8 +618,8 @@ export async function follow(start: string, token: string, id: string, options: 
       /* The module went away mid-wait (an update restarts it): a running run carries on in its own group. */
     }
     lostSince ??= Date.now()
-    if (Date.now() - lostSince > 120_000) {
-      SAY(`Queue has not answered for two minutes; ${id} may still be running there.`)
+    if (Date.now() - lostSince > AWAY_MOST_MS) {
+      SAY(`Queue has not answered for ${Math.round(AWAY_MOST_MS / 60_000)} minutes, so this stops waiting. Queue keeps ${id}: if it had not started, Queue cancels it when it is back (nobody waits for it any more) and tells the session that asked; if it was running, it goes on there.`)
       return 75
     }
     await new Promise((done) => setTimeout(done, 2000))
@@ -710,6 +746,20 @@ export interface LeaseParsed {
   agent: string | null
   keep: string[]
   argv: string[]
+  /** 2.170.0: how many ports the one lease holds (`--ports`), 1 when not said. */
+  ports?: number
+  /**
+   * 2.170.0: the host's pass for the person's own press (`--person <pass>`): the lease is theirs, not held to the agents'
+   * limit, once Queue has asked the host that the pass is real. A flag without a pass Kehikot vouches for is refused.
+   */
+  person?: string
+}
+
+/** 2.170.0: what a lease's command is told of its ports: `PORT` the first, `PORTS` all, `PORT_1` … `PORT_<n>`. */
+export function portsEnv(ports: readonly number[]): Record<string, string> {
+  const env: Record<string, string> = { PORT: String(ports[0]), PORTS: ports.join(' ') }
+  ports.forEach((port, at) => (env[`PORT_${at + 1}`] = String(port)))
+  return env
 }
 
 export function parseLease(args: string[], env: Env = process.env): LeaseParsed | string {
@@ -732,6 +782,15 @@ export function parseLease(args: string[], env: Env = process.env): LeaseParsed 
     else if (arg === '--agent') out.agent = value()?.slice(0, 60) || null
     else if (arg === '--keep-env') out.keep.push(value() ?? '')
     else if (arg === '--guard') out.guard = true
+    else if (arg === '--ports') {
+      const count = Number(value())
+      if (!Number.isInteger(count) || count < 1 || count > 8) return '--ports is how many ports the one lease holds, 1 to 8: --ports 3.'
+      out.ports = count
+    } else if (arg === '--person') {
+      const pass = value()
+      if (!pass || !/^[A-Za-z0-9_-]{24,64}$/.test(pass)) return '--person takes the pass Kehikot gave for your own press: --person <pass>. A flag alone proves nothing.'
+      out.person = pass
+    }
     else return `I do not know ${arg}. Put the command after --.`
   }
   if (!out.argv.length) return 'Put the dev server\'s command after --: kehikot-queue lease dev --port-range 5280-5299 -- bun run dev'
@@ -745,6 +804,12 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
     const line = guardedLine(parsed.argv)
     /* A question to the tool, or a line that asks to pass every guard, is not a dev server to lease. */
     if (line === null || escaped(line, env) || /(^|\s)(--version|-v|--help|-h)(\s|$)/.test(line)) return quietly(parsed.argv)
+    /* The same refusal as `run --guard`: a dev server's line is no place to sleep or poll either. */
+    const waits = refusalFor(parsed.argv)
+    if (waits) {
+      SAY(waits)
+      return 1
+    }
   }
   const { known, token } = addresses(env)
   const port = parsed.range ? Number(parsed.range.split('-')[0]) : 5280
@@ -753,7 +818,9 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
     SAY(`${why} Running the dev server here, now, without a lease, on port ${port}.`)
     return new Promise<number>((done) => {
       const argv = parsed.argv.map((word) => word.replaceAll('{port}', String(port)))
-      const child = spawn(argv[0]!, argv.slice(1), { stdio: ['ignore', 'inherit', 'inherit'], env: { ...env, PORT: String(port) } })
+      const count = parsed.ports ?? 1
+      const all = Array.from({ length: count }, (_, at) => port + at)
+      const child = spawn(argv[0]!, argv.slice(1), { stdio: ['ignore', 'inherit', 'inherit'], env: { ...env, ...portsEnv(all) } })
       child.on('error', (error) => {
         SAY(`could not run ${argv[0]}: ${error.message}`)
         done(127)
@@ -779,6 +846,8 @@ export async function leased(parsed: LeaseParsed, env: Env = process.env, cwd = 
         keepEnv: parsed.keep,
         label: parsed.label ?? autoLabel(parsed.argv, cwd),
         range: parsed.range,
+        ...(parsed.ports && parsed.ports > 1 ? { ports: parsed.ports } : {}),
+        ...(parsed.person ? { person: true, personPass: parsed.person } : {}),
         ttlMinutes: parsed.ttl,
         session: parsed.session,
         agent: parsed.agent,

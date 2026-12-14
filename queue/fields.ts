@@ -38,8 +38,8 @@ export const settingsFor = (cores: number): SettingField[] => settingsDeclaratio
   },
   {
     key: IDLE_KEY,
-    label: 'Start new runs while CPU idle is at least (%)',
-    description: `New runs wait while less than this share of this computer's ${cores} cores is idle, over the last few seconds: the dashed line on Queue's CPU chart. They also wait while macOS reports critical memory pressure, and only half of Runs at once start while it reports a warning. The load average is shown but decides nothing. 0 lets Queue decide: ${IDLE_DEFAULT}%.`,
+    label: 'Keep free for you (% of the CPU)',
+    description: `The share of this computer's ${cores} cores left idle for you: the dashed line on Queue's Whole computer chart. A run starts only while its own cores are free on top of it (two for tests, builds and pushes, one for a typecheck or a task). Runs also wait at critical memory pressure. The load average decides nothing. 0 lets Queue decide: ${IDLE_DEFAULT}%.`,
     type: 'number',
     default: 0,
     scope: 'machine',

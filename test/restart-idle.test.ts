@@ -28,7 +28,7 @@ describe('the schedule: what an app restart waits on', () => {
 
   test('it names the run it waits on, how long it has been quiet, and when the queue stops it if it stays so', () => {
     expect(decide(waiting, [quiet], CALM, 2 * MIN, capacity)).toEqual({ start: null, why: 'The app restart waits for "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) to finish.' })
-    expect(waitingSaid('r', waiting, [quiet], CALM, 2 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) finishes.')
+    expect(waitingSaid('r', waiting, [quiet], CALM, 2 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun run db:migrate" (r1), quiet for 2 min (stopped in 3 minutes if it stays idle) finishes, or in 19 minutes anyway; what is running then carries on.')
   })
 
   test('nothing in line waits behind a waiting restart without being told the run everything is behind', () => {
@@ -44,7 +44,7 @@ describe('the schedule: what an app restart waits on', () => {
 
   test('a working run holds it, named', () => {
     expect(decide(waiting, [busy], CALM, 6 * MIN, capacity)).toMatchObject({ start: null, why: 'The app restart waits for "bun test" (r2) to finish.' })
-    expect(waitingSaid('r', waiting, [busy], CALM, 6 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun test" (r2) finishes.')
+    expect(waitingSaid('r', waiting, [busy], CALM, 6 * MIN, capacity)).toBe('Next: restarts Kehikot when "bun test" (r2) finishes, or in 15 minutes anyway; what is running then carries on.')
   })
 
   test('many running are counted past the first few, and the waiting ahead of it are said', () => {
@@ -143,7 +143,7 @@ describe('the queue: an app restart behind a run idle in its slot', () => {
     for (let i = 0; i < 8; i++) await step()
     const restart = q.list().find((one) => one.kind === 'restart')!
     expect(restart.state).toBe('queued')
-    expect(restart.waiting).toBe(`Next: restarts Kehikot when "bun test" (${working.id}) finishes.`)
+    expect(restart.waiting).toBe(`Next: restarts Kehikot when "bun test" (${working.id}) finishes, or in 12 minutes anyway; what is running then carries on.`)
     expect(q.get(working.id)?.state).toBe('running')
     expect(released).toEqual([])
     q.cancel(working.id, { person: true })

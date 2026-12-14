@@ -1,4 +1,5 @@
-import { hostPlace, launchSecret, requireSecret, sameTicket, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import { hostPlace, launchSecret, requireSecret, sameTicket, sayingListChanged, vouchPressPass, type Before, type HostHasProjectOptions } from 'kehikot-module-protocol/serve'
+import type { PressPassResult } from 'kehikot-module-protocol'
 
 import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './asks.ts'
 import { runEnv } from './env.ts'
@@ -41,6 +42,10 @@ const BODY_MOST = 1024 * 1024
 
 const refuse = (status: number, error: string) => Response.json({ ok: false, error }, { status })
 
+/** What a lease asked as the person's, without a pass the host vouches for, is told. */
+export const PERSON_REFUSED =
+  'A dev server is yours only with the pass Kehikot gives for your own press of a button; this lease had none Kehikot vouches for, so it was not taken. An agent leases with queue_lease, within the dev servers agents may lease.'
+
 export interface CliDoorOptions {
   queue(): Queue
   token(): string
@@ -51,7 +56,12 @@ export interface CliDoorOptions {
   /** How often a follow looks again, in ms. */
   everyMs?: number
   /**
-   * The MCP door, for a `queue_wait` call this door answers as a stream (`waitCall`): `tick` is told
+   * Whether a pass is the host's for the person's own press (protocol 2.170.0, `vouchPressPass`): what makes a lease
+   * the person's. Tests pass their own.
+   */
+  vouchPress?: (pass: string) => Promise<PressPassResult | null>
+  /**
+   * The MCP door: every call to `/mcp` is answered through it here (`mcpCall`), a `queue_wait` as a stream: `tick` is told
    * how the run stands every so often, and throws once the caller has gone, which ends the wait.
    */
   mcp?: (rpc: McpCall, query: URLSearchParams, tick: (said: string) => void) => Promise<{ status: number; body: unknown }>
@@ -68,23 +78,36 @@ export interface McpCall {
 /** The caller of a streamed `queue_wait` went away: the wait ends, and so does its watch. */
 export class CallerGone extends Error {}
 
+/** A JSON-RPC error answer, as the doors would give it. */
+const rpcError = (status: number, code: number, message: string) => Response.json({ jsonrpc: '2.0', id: null, error: { code, message } }, { status })
+
 /**
- * A `queue_wait` call (issue #27), answered as a stream so that the wait ends when its caller goes
+ * Every POST to `/mcp`, answered here. This door reads the body to see which call it is, and a body read
+ * here is gone: under Vite the request is node's, and the doors behind read node's stream, which this read
+ * has already drained, so a call handed on after it was never answered (every tool, `tools/list` too,
+ * waited for a body that had gone). So the call is answered where it was read, and nothing read is handed
+ * on. An `initialize` says the tools can change (`sayingListChanged`), as the doors would have.
+ *
+ * A `queue_wait` call (issue #27) is answered as a stream so that the wait ends when its caller goes
  * away: a client that gives up on a long tool call must not keep the run "watched", or its end would
  * not be told to the session as a notice. A client that takes server-sent events and sent a
  * `progressToken` is sent `notifications/progress` while it waits (where the run stands), so a
  * client that resets its timeout on progress keeps the call; any other is sent the one JSON answer.
  */
-export async function waitCall(request: Request, query: URLSearchParams, mcp: NonNullable<CliDoorOptions['mcp']>): Promise<Response | undefined> {
+export async function mcpCall(request: Request, query: URLSearchParams, mcp: NonNullable<CliDoorOptions['mcp']>): Promise<Response> {
   let rpc: McpCall
   try {
-    const text = await request.clone().text()
-    if (text.length > BODY_MOST) return undefined
+    const text = await request.text()
+    if (text.length > BODY_MOST) return rpcError(413, -32600, 'The request is too large.')
     rpc = JSON.parse(text) as McpCall
   } catch {
-    return undefined
+    return rpcError(400, -32700, 'not JSON')
   }
-  if (!rpc || rpc.method !== 'tools/call' || rpc.params?.name !== 'queue_wait') return undefined
+  if (!rpc || typeof rpc !== 'object' || typeof rpc.method !== 'string') return rpcError(400, -32600, 'not a request')
+  if (rpc.method !== 'tools/call' || rpc.params?.name !== 'queue_wait') {
+    const reply = sayingListChanged(rpc as Record<string, unknown>, await mcp(rpc, query, () => {}))
+    return reply.body === null || reply.body === undefined ? new Response(null, { status: reply.status }) : Response.json(reply.body, { status: reply.status })
+  }
   const token = rpc.params?._meta?.progressToken
   const events = (request.headers.get('accept') ?? '').includes('text/event-stream')
   const progress = events && (typeof token === 'string' || typeof token === 'number') ? token : null
@@ -133,10 +156,7 @@ export function cliDoor(options: CliDoorOptions): Before {
       const no = requireSecret(request.headers, launchSecret())
       if (no) return Response.json(no.body, { status: no.status, headers: no.headers })
     }
-    if (path === '/mcp' && request.method === 'POST' && options.mcp) {
-      const waited = await waitCall(request, url.searchParams, options.mcp)
-      if (waited) return waited
-    }
+    if (path === '/mcp' && request.method === 'POST' && options.mcp) return mcpCall(request, url.searchParams, options.mcp)
     if (!path.startsWith('/api/queue/')) return undefined
     if (asker !== 'program' || request.headers.get('origin') !== null || request.headers.get('sec-fetch-site') !== null) {
       return refuse(403, 'This door runs commands, so it answers programs on this computer only, never a page.')
@@ -306,6 +326,18 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
     const place = token ? await hostPlace(token, options.ask?.() ?? {}) : null
     const from = typeof body.from === 'string' ? body.from.trim().slice(0, 80) : ''
     const sessionPid = typeof body.sessionPid === 'number' && Number.isInteger(body.sessionPid) && body.sessionPid > 1 ? body.sessionPid : null
+    /*
+     * The person's own lease only with the host's pass for their press (2.170.0): a flag is a claim any agent's shell can
+     * type, so a lease asked as the person's without a pass the host vouches for is refused in words, never taken as an
+     * agent's either: the caller meant something else.
+     */
+    let person = false
+    if (body.person !== undefined && body.person !== false) {
+      const pass = typeof body.personPass === 'string' ? body.personPass : typeof body.person === 'string' ? body.person : ''
+      const vouched = pass ? await (options.vouchPress ?? ((one: string) => vouchPressPass(one)))(pass) : null
+      if (!vouched?.person) return refuse(403, PERSON_REFUSED)
+      person = true
+    }
     const taken = await leases.take({
       argv: argv.value,
       cwd: cwd.value,
@@ -316,9 +348,12 @@ async function leaseDoor(request: Request, url: URL, options: CliDoorOptions): P
       ttlMs: minutes * 60_000,
       asker: { via: 'cli', said: `${from || 'a shell'}, in ${cwd.value}`, token: place ? token : null, conversation: place?.conversation ?? null, address: place?.address ?? null, ...whoOf(body) },
       sessionPid,
+      /* 2.170.0: one lease with several ports, and a person's own press outside the agents' limit. */
+      ...(typeof body.ports === 'number' && Number.isInteger(body.ports) && body.ports >= 1 && body.ports <= 8 ? { ports: body.ports } : {}),
+      ...(person ? { person: true } : {}),
     })
     if (typeof taken === 'string') return refuse(409, taken)
-    return Response.json({ ok: true, id: taken.id, key: taken.key, port: taken.port, until: taken.until, dropped: env.dropped })
+    return Response.json({ ok: true, id: taken.id, key: taken.key, port: taken.port, ports: taken.ports ?? [taken.port], until: taken.until, dropped: env.dropped })
   }
   if (path === '/api/queue/lease/release' && request.method === 'POST') {
     const body = await jsonOf(request)

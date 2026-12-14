@@ -14,7 +14,11 @@ import {
   columnHeight,
   indexAt,
   levelOf,
+  busiest,
+  computerSaid,
+  coreRows,
   cpuTip,
+  holding,
   niceTop,
   queueNow,
   queueSaid,
@@ -24,7 +28,6 @@ import {
   queueOver,
   queueLine,
   stepped,
-  strainSaid,
   tileLayout,
   tipAlign,
   tipLines,
@@ -35,7 +38,7 @@ import type { Api, Machine, Overview } from '../src/wire/api.ts'
 import type { Host } from '../src/wire/use-kehikot.ts'
 import { TOUCH_MS, resetTips } from '../src/lib/one-tip.ts'
 import { aRun } from './inbox.test.ts'
-import { streams } from './streams.ts'
+import { aPoint, streams } from './streams.ts'
 
 /*
  * The page at a glance (issue #19): in a small container only the queue, the strain and the recent
@@ -44,7 +47,8 @@ import { streams } from './streams.ts'
 
 afterEach(cleanup)
 
-const machine: Machine = { cores: 12, load: 14.2, idle: 62, pressure: 'normal', most: 2, idleAbove: 30, waitMinutes: 10, samples: [{ at: 0, load: 1.5, cpu: 20 }, { at: 60_000, load: 3.2, cpu: 38 }, { at: 120_000, load: 2.4, cpu: 30 }] }
+const machine: Machine = { cores: 12, most: 2, idleAbove: 30, waitMinutes: 10 }
+const POINTS = [aPoint(80, { at: 0 }), aPoint(62, { at: 60_000 }), aPoint(70, { at: 120_000 })]
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))))
 
 const host = (over: Partial<Host> = {}): Host => ({
@@ -62,10 +66,10 @@ const host = (over: Partial<Host> = {}): Host => ({
   ...over,
 })
 
-function fakeApi(runs: Overview['runs'], at: Machine = machine) {
+function fakeApi(runs: Overview['runs'], at: Machine = machine, points = POINTS) {
   const said: string[] = []
   const api: Api = {
-    ...streams().api,
+    ...streams(points).api,
     runs: async () => ({ runs, machine: at }),
     output: async (id) => ({ text: `output of ${id}`, next: 10, size: 10 }),
     cancel: async (id) => (said.push(`cancel ${id}`), { runs, machine: at }),
@@ -117,10 +121,28 @@ describe('what a glance says', () => {
     ]
     expect(queueOver(runs, 4000, 3000, 3).map((one) => [one.at, one.waiting, one.running])).toEqual([[1000, 1, 0], [2000, 1, 0], [3000, 1, 0], [4000, 1, 0]])
   })
-  test('the strain, with the samples\' range, and when it holds new runs', () => {
-    expect(strainSaid(machine, machine.samples!)).toBe('CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy. Over the last 2 min the CPU went from 20% to 38% busy.')
-    expect(strainSaid({ ...machine, idle: 15 }, [])).toBe('CPU 85% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy; new runs are held: CPU 85% busy.')
-    expect(strainSaid({ ...machine, pressure: 'critical' }, [])).toContain('new runs are held: memory pressure critical.')
+  test('the whole computer: now, its window, the rule, what holds the next run and the range', () => {
+    expect(computerSaid(machine, POINTS, null)).toBe(
+      'Whole computer: 30% busy, 3.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 30%. '
+        + 'Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores). Over the last 2 min it went from 20% to 38% busy.',
+    )
+    expect(computerSaid(machine, [aPoint(15)], '0 cores free, needs 2')).toContain('The next run waits: 0 cores free, needs 2.')
+    expect(computerSaid(machine, [], null)).toBe('Whole computer: not read yet. Keep 30% of the computer free; a run starts while its own cores are free on top of that.')
+  })
+  test('why the first run in line waits, from its kind\'s cores; nothing waiting, nothing held', () => {
+    expect(holding(machine, aPoint(45), RUNS)).toBe('1 core free, needs 2')
+    const typecheck = RUNS.map((run) => (run.id === 'w1' ? { ...run, kind: 'typecheck' as const } : run))
+    expect(holding(machine, aPoint(45), typecheck)).toBeNull()
+    expect(holding(machine, aPoint(45), RUNS.filter((run) => run.state !== 'queued'))).toBeNull()
+    expect(holding(machine, null, RUNS)).toBeNull()
+    expect(holding(machine, aPoint(62, { pressure: 'critical' }), RUNS)).toBe('memory pressure critical')
+  })
+  test('each core is its share of the whole computer; the shares stack to the total', () => {
+    const point = aPoint(50, { cores: [100, 80, 20, 0] })
+    const [row] = coreRows([point])
+    expect(row).toEqual({ at: 60_000, total: 50, c0: 25, c1: 20, c2: 5, c3: 0 })
+    expect(row!.c0! + row!.c1! + row!.c2! + row!.c3!).toBe(row!.total)
+    expect(busiest(point)).toEqual({ core: 1, busy: 100 })
   })
   test('the latest results, oldest first, with their counts and the latest one', () => {
     const results = recentResults(RUNS)
@@ -144,11 +166,11 @@ describe('the page at each size', () => {
       expect(within(screen.getByTestId('tile-queue')).getByText('1/2 running')).toBeTruthy()
       expect(within(screen.getByTestId('tile-queue')).getByRole('heading').textContent).toBe('Waiting')
       expect(screen.queryByTestId('tile-results')).toBeNull()
-      expect(screen.getByTestId('tile-load-value').textContent).toBe('38% / 70%')
+      expect(screen.getByTestId('tile-load-value').textContent).toBe('30%')
       const pictures = screen.getAllByRole('img')
       expect(pictures.map((one) => one.getAttribute('aria-label'))).toEqual([
         '1 waiting, 1 of 2 running. Change runs at once…',
-        'CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy. Over the last 2 min the CPU went from 20% to 38% busy. Change the CPU limit…',
+        'Whole computer: 30% busy, 3.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 30%. Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores). Over the last 2 min it went from 20% to 38% busy. Change what is kept free…',
       ])
       expect(document.querySelectorAll('[data-run]')).toHaveLength(0)
       expect(screen.queryByTestId('machine')).toBeNull()
@@ -187,11 +209,21 @@ describe('the page at each size', () => {
     expect(screen.getByTestId('machine')).toBeTruthy()
   })
 
-  test('a CPU busier than the limit says it holds new runs, in words', async () => {
-    const { api } = fakeApi(RUNS, { ...machine, idle: 15 })
+  test('too few free cores says why the next run waits, in words', async () => {
+    const { api } = fakeApi(RUNS, machine, [aPoint(45)])
     render(<Screen host={host()} api={api} now={() => 5000} box={{ width: 200, height: 200 }} />)
     await settle()
-    expect(within(screen.getByTestId('tile-load')).getByText('holding new runs')).toBeTruthy()
+    expect(within(screen.getByTestId('tile-load')).getByText('1 core free, needs 2')).toBeTruthy()
+  })
+  test('labelled Whole computer, with its numbers in cores and its window', async () => {
+    const { api } = fakeApi([], machine, POINTS)
+    render(<Screen host={host()} api={api} now={() => 5000} box={{ width: 380, height: 200 }} />)
+    await settle()
+    const tile = screen.getByTestId('tile-load')
+    expect(tile.getAttribute('aria-label')).toBe('Whole computer CPU')
+    expect(within(tile).getByText('Whole computer')).toBeTruthy()
+    expect(screen.getByTestId('tile-load-value').textContent).toBe('30%')
+    expect(tile.textContent).toContain('3.6 of 12 cores busy · every 2 s')
   })
 })
 
@@ -259,16 +291,15 @@ describe('what each tooltip says', () => {
     expect(queueTip({ at: 60_000, waiting: 3, running: 2 }, 2).detail).toBe('2 / 2 running: full')
     expect(queueTip({ at: 60_000, waiting: 0, running: 1 }, 2).value).toBe('None waiting')
   })
-  test('how busy the CPU was against the limit above which new runs wait, the load said beside it', () => {
-    expect(cpuTip({ at: 60_000, load: 3.2, cpu: 38 }, machine)).toEqual({ value: 'CPU 38% busy', detail: 'Paused above 70%', note: `${clock(60_000)} · load 3.2` })
-    expect(cpuTip({ at: 60_000, load: 3.2, cpu: 85 }, machine).detail).toBe('Holding new runs')
+  test('the whole computer at a point: in percent and cores, its busiest core, and its window', () => {
+    expect(cpuTip(aPoint(62))).toEqual({ value: '38% · 4.6 of 12 cores', detail: 'Busiest core 1: 38%', note: `${clock(60_000)} · over 2 s` })
   })
   test('every tooltip is three short lines at most, however large the figures and long the labels', () => {
     const tips: Tip[] = [
       queueTip({ at: 60_000, waiting: 120, running: 12 }, 12),
       queueTip({ at: 60_000, waiting: 0, running: 0 }, 128),
-      cpuTip({ at: 60_000, load: 123.45, cpu: 100 }, { idleAbove: 95 }),
-      cpuTip({ at: 60_000, load: 0, cpu: 0 }, { idleAbove: 5 }),
+      cpuTip(aPoint(0, { cores: Array.from({ length: 128 }, () => 100), span: 12_345 })),
+      cpuTip(aPoint(100)),
     ]
     for (const one of tips) {
       const lines = tipLines(one)
@@ -359,9 +390,9 @@ describe('the tiles drawn at each width', () => {
     fireEvent.keyDown(queue, { key: 'Escape' })
     expect(tip('tile-queue').textContent).toBe('')
     fireEvent.focus(plot('tile-load'))
-    expect(tip('tile-load').textContent).toBe(`CPU 30% busyPaused above 70%${clock(120_000)} · load 2.4Change the CPU limit…`)
+    expect(tip('tile-load').textContent).toBe(`30% · 3.6 of 12 coresBusiest core 1: 30%${clock(120_000)} · over 2 sChange what is kept free…`)
     fireEvent.keyDown(plot('tile-load'), { key: 'ArrowLeft' })
-    expect(tip('tile-load').textContent).toContain('CPU 38% busy')
+    expect(tip('tile-load').textContent).toContain('38% · 4.6 of 12 cores')
     fireEvent.keyDown(plot('tile-queue'), { key: 'Home' })
     expect(tip('tile-queue').textContent).toBe(`None waiting0 / 2 running${clock(5000 - 30 * 60_000)}Change runs at once…`)
     fireEvent.blur(plot('tile-queue'))

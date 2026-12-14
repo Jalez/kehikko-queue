@@ -31,7 +31,7 @@ function queue(over: { most?: number; idle?: number; clock?: () => number; dir?:
   const q = new Queue({
     dir: over.dir ?? scratch(),
     capacity: () => ({ most: over.most ?? 2, idleAbove: 30, waitMs: 10 * 60_000 }),
-    busy: () => ({ load: 0, idle: over.idle ?? null, pressure: null }),
+    busy: () => ({ load: 0, idle: over.idle ?? null, pressure: null, cores: Array.from({ length: 12 }, () => 0) }),
     ...(over.clock ? { clock: over.clock } : {}),
     ...(over.publish ? { publish: over.publish } : {}),
   })

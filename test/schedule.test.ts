@@ -7,8 +7,11 @@ import type { Busy } from '../queue/busy.ts'
 const MIN = 60_000
 const cap: Capacity = { most: 2, idleAbove: 30, waitMs: 10 * MIN }
 /** Fixed samples of the machine: how busy it is is handed in, never read here. */
-const calm: Busy = { load: 1, idle: 80, pressure: 'normal' }
-const busyAt = (idle: number | null, pressure: Busy['pressure'] = 'normal', load = 14): Busy => ({ load, idle, pressure })
+/** Twelve cores; `idle` is the whole computer's idle percent. */
+const TWELVE = Array.from({ length: 12 }, () => 50)
+const calm: Busy = { load: 1, idle: 80, pressure: 'normal', cores: TWELVE }
+const busyAt = (idle: number | null, pressure: Busy['pressure'] = 'normal', load = 14): Busy => ({ load, idle, pressure, cores: TWELVE })
+const wk = (id: string, kind: string, queuedAt: number): Waiting => ({ ...w(id, kind, queuedAt), kind })
 const w = (id: string, kind: string, queuedAt: number): Waiting => ({ id, pri: priorityOf(kind), rank: queuedAt, queuedAt })
 
 describe('capacity', () => {
@@ -16,15 +19,15 @@ describe('capacity', () => {
     expect(decide([w('a', 'push', 0)], 2, calm, 0, cap)).toEqual({ start: null, why: expect.stringContaining('2 running') })
     expect(decide([w('a', 'push', 0)], 1, calm, 0, cap)).toEqual({ start: 'a', overdue: false })
   })
-  test('the defaults follow the cores: one per six; new runs wait below 30% CPU idle', () => {
-    expect(defaultCapacity(12)).toEqual({ most: 2, idleAbove: 30, waitMs: 10 * MIN })
-    expect(defaultCapacity(4)).toEqual({ most: 1, idleAbove: 30, waitMs: 10 * MIN })
+  test('the defaults follow the cores: one per six; 15% of the computer kept free', () => {
+    expect(defaultCapacity(12)).toEqual({ most: 2, idleAbove: 15, waitMs: 10 * MIN })
+    expect(defaultCapacity(4)).toEqual({ most: 1, idleAbove: 15, waitMs: 10 * MIN })
     expect(defaultCapacity(24).most).toBe(4)
   })
   test('the settings override, 0 is automatic; the old load limit means nothing', () => {
     expect(capacityOf({}, 12)).toMatchObject(defaultCapacity(12))
     expect(capacityOf({ most: 3, idle_above: 20, wait: 2 }, 12)).toMatchObject({ most: 3, idleAbove: 20, waitMs: 2 * MIN })
-    expect(capacityOf({ idle_above: 0, load_above: 6, load: 0.5 }, 12).idleAbove).toBe(30)
+    expect(capacityOf({ idle_above: 0, load_above: 6, load: 0.5 }, 12).idleAbove).toBe(15)
     expect(capacityOf({ most: 0 }, 12).most).toBe(2)
   })
 })
@@ -33,12 +36,21 @@ describe('the busy guard (CPU idle, memory pressure) and its bound', () => {
   test('a high load with an idle CPU holds nothing: the load decides nothing (macOS counts disk waits in it)', () => {
     expect(decide([w('a', 'push', 0)], 0, busyAt(62, 'normal', 21), 0, cap)).toEqual({ start: 'a', overdue: false })
   })
-  test('a busy CPU holds a new run, said as how busy', () => {
-    expect(decide([w('a', 'push', 0)], 0, busyAt(15), 5 * MIN, cap)).toEqual({ start: null, why: 'Held: CPU 85% busy.' })
+  test('a run starts only while its own cores are free on top of what is kept free, said as cores', () => {
+    /* 12 cores, 30% kept (3.6): 15% idle is 1.8 cores, none of them free. */
+    expect(decide([w('a', 'push', 0)], 0, busyAt(15), 5 * MIN, cap)).toEqual({ start: null, why: 'Held: 0 cores free, needs 2.' })
+    /* 45% idle is 5.4 cores, 1.8 free: a two-core run waits, a one-core typecheck starts. */
+    expect(decide([wk('a', 'verify', 0)], 0, busyAt(45), 0, cap)).toEqual({ start: null, why: 'Held: 1 core free, needs 2.' })
+    expect(decide([wk('a', 'typecheck', 0)], 0, busyAt(45), 0, cap).start).toBe('a')
   })
-  test('CPU idle at the limit exactly is not below it; a CPU not read yet holds nothing', () => {
-    expect(decide([w('a', 'push', 0)], 0, busyAt(30), 0, cap).start).toBe('a')
+  test('the first in line decides: a small run never jumps a big one held for cores', () => {
+    expect(decide([wk('big', 'e2e', 0), wk('small', 'typecheck', 1)], 0, busyAt(45), 0, cap)).toEqual({ start: null, why: 'Held: 1 core free, needs 2.' })
+  })
+  test('exactly the cores it needs is enough; a CPU not read yet holds nothing', () => {
+    /* 25% kept is 3 cores; 41.7% idle is 5 cores: 2 free. */
+    expect(decide([wk('a', 'verify', 0)], 0, busyAt(41.7), 0, { ...cap, idleAbove: 25 }).start).toBe('a')
     expect(decide([w('a', 'push', 0)], 0, busyAt(null), 0, cap).start).toBe('a')
+    expect(decide([w('a', 'push', 0)], 0, { load: 1, idle: 10, pressure: null }, 0, cap).start).toBe('a')
   })
   test('critical memory pressure holds every new run, however idle the CPU', () => {
     expect(decide([w('a', 'push', 0)], 0, busyAt(90, 'critical'), 0, cap)).toEqual({ start: null, why: 'Held: memory pressure critical.' })
@@ -59,7 +71,7 @@ describe('the busy guard (CPU idle, memory pressure) and its bound', () => {
   test('a waiting run says what it waits for', () => {
     const queue = [w('a', 'push', 0), w('b', 'verify', 1)]
     expect(waitingSaid('a', queue, 2, calm, 0, cap)).toContain('Next: waiting for one of the 2 running')
-    expect(waitingSaid('b', queue, 0, busyAt(15), 4 * MIN, cap)).toBe('2nd in the queue: held: CPU 85% busy; starts when it eases, or in 7 minutes anyway.')
+    expect(waitingSaid('b', queue, 0, busyAt(15), 4 * MIN, cap)).toBe('2nd in the queue: held: 0 cores free, needs 2; starts when it eases, or in 7 minutes anyway.')
     expect(waitingSaid('b', queue, 0, busyAt(80, 'critical'), 4 * MIN, cap)).toBe('2nd in the queue: held: memory pressure critical; starts when it eases, or in 7 minutes anyway.')
     expect(waitingSaid('b', queue, 0, calm, 4 * MIN, cap)).toBe('2nd in the queue.')
   })

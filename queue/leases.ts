@@ -38,6 +38,10 @@ export interface Lease {
   cwd: string
   project: string | null
   port: number
+  /** 2.170.0: every port the one lease holds, `port` first; `[port]` for one. */
+  ports?: number[]
+  /** 2.170.0: a person's own press (a module's button they pressed): shown as theirs, not held to the agents' limit. */
+  person?: boolean
   asker: Asker
   /** The agent session's own process: when it has gone, so does the lease. Null: not known. */
   sessionPid: number | null
@@ -63,6 +67,10 @@ export interface LeaseAsk {
   ttlMs: number
   asker: Asker
   sessionPid: number | null
+  /** 2.170.0: how many ports the one lease holds; 1 when absent. */
+  ports?: number
+  /** 2.170.0: a person's own press, outside the agents' limit. */
+  person?: boolean
 }
 
 export interface LeasesOptions {
@@ -104,6 +112,13 @@ export async function portFree(port: number): Promise<boolean> {
 }
 
 /** The command with `{port}` put in, for a server that takes its port as an argument. */
+/** 2.170.0: what a lease's command is told of its ports: `PORT` the first, `PORTS` all, `PORT_1` … `PORT_<n>`. */
+export function portsEnv(ports: readonly number[]): Record<string, string> {
+  const env: Record<string, string> = { PORT: String(ports[0]), PORTS: ports.join(' ') }
+  ports.forEach((port, at) => (env[`PORT_${at + 1}`] = String(port)))
+  return env
+}
+
 export const withPort = (argv: readonly string[], port: number) => argv.map((word) => word.replaceAll('{port}', String(port)))
 
 export class Leases {
@@ -113,6 +128,8 @@ export class Leases {
   readonly #free: (port: number) => Promise<boolean>
   /** Ports being taken right now, so two asks at once do not pick the same one. */
   readonly #taking = new Set<number>()
+  /** Leases being taken now, each counted once however many ports it takes. */
+  #takingLeases = 0
 
   constructor(readonly options: LeasesOptions) {
     this.#clock = options.clock ?? Date.now
@@ -217,24 +234,34 @@ export class Leases {
   async take(ask: LeaseAsk): Promise<Lease | string> {
     const most = this.options.most()
     const held = this.running()
-    if (held.length + this.#taking.size >= most) {
-      const who = held.map((one) => `${one.label} on port ${one.port}`).join('; ')
+    /* The limit is the agents': a person's own press is theirs, and never held to it (Jalez/kehikko#779). */
+    const agents = held.filter((one) => !one.person)
+    if (!ask.person && agents.length + this.#takingLeases >= most) {
+      const who = agents.map((one) => `${one.label} on port ${one.port}`).join('; ')
       return most <= 0
         ? 'Dev servers are not leased on this computer (Dev servers at once is 0 in Settings › Modules).'
         : `All ${most} dev-server slots are taken${who ? ` (${who})` : ''}. Release one (end its command, or queue_cancel with its id) or try again later.`
     }
-    const used = new Set([...held.map((one) => one.port), ...this.#taking])
-    let port: number | null = null
-    for (let at = ask.range[0]; at <= ask.range[1]; at++) {
+    const used = new Set([...held.flatMap((one) => one.ports ?? [one.port]), ...this.#taking])
+    /* Every port the one lease holds (2.170.0), each free and not another lease's. */
+    const count = Math.max(1, Math.min(8, Math.floor(ask.ports ?? 1)))
+    const ports: number[] = []
+    this.#takingLeases += 1
+    for (let at = ask.range[0]; at <= ask.range[1] && ports.length < count; at++) {
       if (used.has(at)) continue
       this.#taking.add(at)
-      if (await this.#free(at)) {
-        port = at
-        break
-      }
-      this.#taking.delete(at)
+      if (await this.#free(at)) ports.push(at)
+      else this.#taking.delete(at)
     }
-    if (port === null) return `No port from ${ask.range[0]} to ${ask.range[1]} is free on this computer.`
+    const port = ports[0] ?? null
+    const letGo = () => {
+      for (const one of ports) this.#taking.delete(one)
+      this.#takingLeases -= 1
+    }
+    if (port === null || ports.length < count) {
+      letGo()
+      return count > 1 ? `${count} free ports from ${ask.range[0]} to ${ask.range[1]} are not there on this computer.` : `No port from ${ask.range[0]} to ${ask.range[1]} is free on this computer.`
+    }
     try {
       if (!existsSync(ask.cwd)) return `${ask.cwd} is not there.`
       const now = this.#clock()
@@ -246,6 +273,8 @@ export class Leases {
         cwd: ask.cwd,
         project: ask.project,
         port,
+        ...(ports.length > 1 ? { ports } : {}),
+        ...(ask.person ? { person: true } : {}),
         asker: ask.asker,
         sessionPid: ask.sessionPid,
         startedAt: now,
@@ -258,7 +287,7 @@ export class Leases {
       }
       let started
       try {
-        started = this.#spawner.start({ argv: lease.argv, cwd: lease.cwd, env: { ...ask.env, PORT: String(port), KEHIKOT_QUEUE_LEASE: lease.id }, log: this.#log(lease.id), exit: this.#exit(lease.id) })
+        started = this.#spawner.start({ argv: lease.argv, cwd: lease.cwd, env: { ...ask.env, ...portsEnv(ports), KEHIKOT_QUEUE_LEASE: lease.id }, log: this.#log(lease.id), exit: this.#exit(lease.id) })
       } catch (error) {
         return `The dev server could not be started: ${error instanceof Error ? error.message : String(error)}`
       }
@@ -275,7 +304,7 @@ export class Leases {
       )
       return lease
     } finally {
-      this.#taking.delete(port)
+      letGo()
     }
   }
 

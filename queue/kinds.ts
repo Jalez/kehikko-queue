@@ -38,6 +38,27 @@ export type Limited = (typeof LIMITED)[number]
 export const LIMIT_DEFAULTS: Record<Limited, number> = { e2e: 1, typecheck: 1, verify: 2, build: 1, task: 2 }
 /** Which limit a kind counts against: `other` is a task. Null: none of its own. */
 export const limitOf = (kind: string): Limited | null => (kind === 'other' ? 'task' : (LIMITED as readonly string[]).includes(kind) ? (kind as Limited) : null)
+/**
+ * How many cores' worth of free CPU a run of each kind needs before it starts (`heldBy` in `busy.ts`): its
+ * weight, from what the queue knows of a run, its kind. Test runners, builds and a pre-push hook spread over
+ * workers; end-to-end tests run a browser beside a server; a typecheck, a task or a review is mostly one
+ * thread. An app restart runs nothing here and waits for nothing but the runs ahead of it.
+ */
+export const CORES_NEEDED: Record<Kind, number> = { verify: 2, build: 2, push: 2, e2e: 2, typecheck: 1, task: 1, other: 1, review: 1, restart: 0 }
+/** The cores a run of `kind` needs; a kind this version does not know needs one. */
+export const coresFor = (kind: string | undefined): number => (kind ? (CORES_NEEDED[kind as Kind] ?? 1) : CORES_NEEDED[DEFAULT_KIND])
+
+/** How many cores each kind needs, in words: "tests, build, push and e2e tests need 2 cores; typecheck, task and review 1". */
+export function coresNeededSaid(): string {
+  const by = new Map<number, string[]>()
+  for (const kind of RUN_KINDS) {
+    if (kind === 'other') continue
+    by.set(CORES_NEEDED[kind], [...(by.get(CORES_NEEDED[kind]) ?? []), KIND_WORDS[kind]])
+  }
+  const list = (words: string[]) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`)
+  return [...by.entries()].sort((a, b) => b[0] - a[0]).map(([n, words], i) => `${list(words)} ${i === 0 ? `need${words.length === 1 ? 's' : ''} ${n} core${n === 1 ? '' : 's'}` : n}`).join('; ')
+}
+
 /** The kind in a person's words, for a kind this version may not know (a run kept by a later one). */
 export const kindSaid = (kind: string): string => KIND_WORDS[kind as Kind] ?? 'task'
 /** Whether a run is said as tests ("Tests failed"): a verify run, and a push, whose hook runs the checks. */

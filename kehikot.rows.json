@@ -32,12 +32,12 @@
         "kind": "meter",
         "id": "load",
         "label": "CPU",
-        "value": 0.5428571428571428,
+        "value": 0.38,
         "level": "normal",
-        "text": "38% / 70%",
+        "text": "38% · 4.6/12",
         "align": "center",
         "optional": false,
-        "tooltip": "CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy."
+        "tooltip": "Whole computer: 38% busy, 4.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 38%. Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores)."
       }
     ]
   },
@@ -68,12 +68,12 @@
         "kind": "meter",
         "id": "load",
         "label": "CPU",
-        "value": 0.5428571428571428,
+        "value": 0.38,
         "level": "normal",
-        "text": "38% / 70%",
+        "text": "38% · 4.6/12",
         "align": "center",
         "optional": false,
-        "tooltip": "CPU 38% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy."
+        "tooltip": "Whole computer: 38% busy, 4.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 38%. Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores)."
       },
       {
         "kind": "text",
@@ -87,29 +87,29 @@
     ]
   },
   {
-    "name": "held: the CPU busier than the limit",
+    "name": "held: too few free cores for the next run",
     "state": true,
     "header": [],
     "footer": [
       {
         "kind": "text",
         "id": "queue",
-        "text": "none waiting · 0 running",
+        "text": "1 waiting · 0 running",
         "level": "normal",
         "align": "start",
         "optional": false,
-        "tooltip": "none waiting, 0 of 2 running."
+        "tooltip": "1 waiting, 0 of 2 running. In line: #1 pre-push monorepo — pre-push hook."
       },
       {
         "kind": "meter",
         "id": "load",
         "label": "CPU",
-        "value": 1,
+        "value": 0.88,
         "level": "critical",
-        "text": "88% / 70% held",
+        "text": "88% · 10.6/12 held",
         "align": "center",
         "optional": false,
-        "tooltip": "CPU 88% busy · load 14.2 · memory pressure normal. Pause new runs when the CPU is more than 70% busy; new runs are held: CPU 88% busy."
+        "tooltip": "Whole computer: 88% busy, 10.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 88%. Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores). The next run wa…"
       }
     ]
   },
@@ -121,22 +121,22 @@
       {
         "kind": "text",
         "id": "queue",
-        "text": "none waiting · 0 running",
+        "text": "1 waiting · 0 running",
         "level": "normal",
         "align": "start",
         "optional": false,
-        "tooltip": "none waiting, 0 of 2 running."
+        "tooltip": "1 waiting, 0 of 2 running. In line: #1 pre-push monorepo — pre-push hook."
       },
       {
         "kind": "meter",
         "id": "load",
         "label": "CPU",
-        "value": 0.5428571428571428,
+        "value": 0.38,
         "level": "critical",
-        "text": "38% / 70% held",
+        "text": "38% · 4.6/12 held",
         "align": "center",
         "optional": false,
-        "tooltip": "CPU 38% busy · load 14.2 · memory pressure critical. Pause new runs when the CPU is more than 70% busy; new runs are held: memory pressure critical."
+        "tooltip": "Whole computer: 38% busy, 4.6 of 12 cores busy, measured every 2 s while this page is open. Busiest core: 1 at 38%. Keep 30% of the computer free; a run starts while its own cores are free on top of that (3.6 of 12 cores). The next run wai…"
       }
     ]
   },

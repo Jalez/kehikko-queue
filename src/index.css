@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+/* The protocol's own components (the header fallback) are drawn with this theme. */
+@source '../node_modules/kehikot-module-protocol/dist/client';
 
 /*
  * shadcn's tokens at shadcn's names, neutral, in two palettes. The host's theme

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { LIMITS, type RunResult } from 'kehikot-module-protocol'
@@ -13,6 +13,8 @@ import type { Expect } from './expect.ts'
 import { FAST_MS, signatureOf } from './preflight.ts'
 import { IDLE_MS, idleSince, look, QUIET_SHOWN_MS, SAMPLE_EVERY_MS, type Sampler, type Watch } from './idle.ts'
 import { psSampler } from './idle-ps.ts'
+import { OVER_GRACE_MS, overOf, overStopSaid, staleHoldSaid, type Over, type Restarted } from './overtime.ts'
+import { missingToolSaid, withTools } from '../bin/tool-env.ts'
 
 /**
  * The queue: every run asked for on this computer, from any session, in one list. It starts each
@@ -152,6 +154,8 @@ export type RunView = Omit<Run, 'key' | 'hold'> & {
   waiting: string | null
   /** Since when a running run has used almost no CPU and written no output (issue #48), once it has for `QUIET_SHOWN_MS`, or null. Past `IDLE_MS` the queue stops it (issue #60). */
   idleSince: number | null
+  /** A running run past its kind's time limit (issue #85): since when, and when the queue stops it. Null otherwise. */
+  over?: Over | null
 }
 
 export interface QueueOptions {
@@ -171,6 +175,15 @@ export interface QueueOptions {
   sampler?: Sampler | null
   /** How long a run may use almost no CPU and write no output before it is stopped, in ms. */
   idleMs?: number
+  /** Each kind's time limit, in ms, over `TIME_LIMITS_MS` (issue #85). */
+  timeLimits?: Partial<Record<Kind, number>>
+  /** How long a run past its time limit goes on before it is stopped, in ms. Default `OVER_GRACE_MS`. */
+  overGraceMs?: number
+  /**
+   * Why this module was started, as the host said (`restartOf`): after an app restart, a held restart
+   * found on disk has happened, and is dropped (issue #85). Absent: nothing is dropped.
+   */
+  restarted?: Restarted | null
   /** How often the queue looks at the machine and its runs, in ms. 0: only when asked (tests). */
   tickMs?: number
   /**
@@ -184,6 +197,11 @@ export interface QueueOptions {
    * asked for again by a CLI that waits on it.
    */
   restoreEnv?(run: Run): Record<string, string> | null
+  /**
+   * A line for a run's log before it starts, about the environment it was given (Jalez/kehikko#793): that the person's
+   * login-shell environment could not be read, so it runs with this module's own. Null: nothing to say.
+   */
+  envNote?(run: Run): string | null
   /**
    * Told once when a run ends, however it ended, with whether anyone was waiting on it at that moment
    * (`watch`: a `queue_wait`, a CLI following it). Not told for a run its own asker cancelled.
@@ -235,6 +253,8 @@ export const LOST_WHY = 'Its process ended without reporting, so the queue let g
 export class Queue {
   readonly #runs = new Map<string, Run>()
   readonly #env = new Map<string, Record<string, string>>()
+  /** The PATH each running run was started with: what a failure that was the environment names (`missingToolSaid`). */
+  readonly #paths = new Map<string, string>()
   readonly #waiters = new Set<() => void>()
   /** How many are waiting on each run now (`watch`). */
   readonly #watched = new Map<string, number>()
@@ -245,6 +265,8 @@ export class Queue {
   readonly #watches = new Map<string, Watch>()
   /** Since when each running run was quiet at the last look, so a change of it (what its waiting line says) is news. */
   readonly #quiet = new Map<string, number | null>()
+  /** The running runs flagged as past their time limit, so the flag is news once. */
+  readonly #over = new Set<string>()
   #sampled = 0
   /** The rank the last run asked for was given (`enqueue`). */
   #lastRank = 0
@@ -286,7 +308,11 @@ export class Queue {
     for (const run of kept) {
       /* A held app restart needs no environment; an agent's run gets this module's own again. */
       const env = run.state === 'queued' && run.kind !== 'restart' ? (this.options.restoreEnv?.(run) ?? null) : null
-      if (run.state === 'queued' && run.kind === 'restart') {
+      const stale = run.state === 'queued' && run.kind === 'restart' ? staleHoldSaid(run.label, this.options.restarted) : null
+      if (stale) {
+        /* Kehikot restarted since it was held (issue #85): done, and its host and token are gone, so nobody is told. */
+        Object.assign(run, { state: 'cancelled', finishedAt: now, why: stale })
+      } else if (run.state === 'queued' && run.kind === 'restart') {
         /* Still held: it goes when its turn comes, as before. */
       } else if (run.state === 'queued' && env) {
         this.#env.set(run.id, env)
@@ -489,6 +515,7 @@ export class Queue {
       ...rest,
       position: at < 0 ? null : at + 1,
       idleSince: run.state === 'running' ? idleSince(this.#watches.get(run.id) ?? null, this.#clock(), Math.min(QUIET_SHOWN_MS, this.options.idleMs ?? IDLE_MS)) : null,
+      over: run.state === 'running' ? this.#overOf(run, this.#clock()) : null,
       waiting: run.state === 'queued' ? waitingSaid(run.id, waiting, this.#runningSeen(), this.options.busy(), this.#clock(), this.options.capacity()) : null,
     }
   }
@@ -569,6 +596,9 @@ export class Queue {
         Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why: 'The command that asked for it stopped waiting before it started.' })
         this.#env.delete(run.id)
         this.#changed(run)
+        /* Dropped for good: the session that asked is told (`ended`, a report kept until it can be delivered), as for
+           any other run that ended with nobody waiting on it. */
+        this.#told(run)
       }
     }
     for (const run of this.#running()) {
@@ -585,6 +615,7 @@ export class Queue {
       }
     }
     this.#lookAtIdle()
+    this.#lookAtOvertime()
     const busy = this.options.busy()
     for (;;) {
       const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
@@ -647,6 +678,33 @@ export class Queue {
     )
   }
 
+  #overOf(run: Run, now: number): Over | null {
+    return run.kind === 'restart' ? null : overOf(run.kind, run.startedAt, now, this.options.timeLimits, this.options.overGraceMs ?? OVER_GRACE_MS)
+  }
+
+  /**
+   * A running run past its kind's time limit (issue #85): flagged once (its view says so, and the Inbox is
+   * told), and stopped with its process group once it has gone the grace past it, said on the run, its
+   * session told. A run that works but never ends is not idle in its slot, so this is what frees it.
+   */
+  #lookAtOvertime(): void {
+    const now = this.#clock()
+    for (const id of [...this.#over]) if (this.#runs.get(id)?.state !== 'running') this.#over.delete(id)
+    for (const run of this.#running()) {
+      const over = this.#overOf(run, now)
+      if (!over) continue
+      if (now >= over.stopAt) {
+        this.#over.delete(run.id)
+        this.#stop(run, overStopSaid(run.kind, over.limitMs, now - (run.startedAt ?? now)))
+        this.#told(run)
+        continue
+      }
+      if (this.#over.has(run.id)) continue
+      this.#over.add(run.id)
+      this.#changed(run)
+    }
+  }
+
   #start(run: Run, overdue: boolean): void {
     const env = this.#env.get(run.id)
     const now = this.#clock()
@@ -674,7 +732,13 @@ export class Queue {
     try {
       if (!existsSync(run.cwd)) throw new Error(`${run.cwd} is not there any more.`)
       /* KEHIKOT_QUEUE_RUN: a `kehikot-queue run` inside this run runs at once instead of queueing behind it. */
-      const started = this.#spawner.start({ argv: run.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log: logFile(logsDir(this.options.dir), run.id), exit: exitFile(exitDir(this.options.dir), run.id) })
+      /* The project's pinned tools (`mise exec --`), and what the run's log is told of its environment first (#793). */
+      const tools = withTools(run.argv, run.cwd, env)
+      const log = logFile(logsDir(this.options.dir), run.id)
+      const notes = [this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
+      if (notes.length) appendFileSync(log, notes.map((one) => `kehikot-queue: ${one}\n`).join(''), { mode: 0o600 })
+      this.#paths.set(run.id, env.PATH ?? '')
+      const started = this.#spawner.start({ argv: tools.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
       run.state = 'running'
       run.pid = started.pid
       if (started.group) run.group = true
@@ -703,8 +767,13 @@ export class Queue {
     run.finishedAt = at ?? this.#clock()
     run.pid = run.pid ?? null
     capLog(logFile(logsDir(this.options.dir), run.id))
+    /* A program not found, or the wrong runtime: the environment, not the work, named with the PATH it ran with (#793). */
+    const path = this.#paths.get(run.id)
+    this.#paths.delete(run.id)
+    const missing = why === null && path !== undefined ? missingToolSaid(code, this.tail(run.id, 60), run.argv, path) : null
+    if (missing) run.why = missing
     /* A run that failed at once usually says why in its first lines: a fault in the folder, not the work (issue #28). */
-    if (code !== 0 && why === null && run.startedAt !== null && run.finishedAt - run.startedAt <= FAST_MS) {
+    else if (code !== 0 && why === null && run.startedAt !== null && run.finishedAt - run.startedAt <= FAST_MS) {
       const said = signatureOf(this.tail(run.id, 60))
       if (said) run.why = `It failed ${Math.max(0, Math.round((run.finishedAt - run.startedAt) / 1000))} s after it started, which looks like the folder, not the work: ${said}`
     }

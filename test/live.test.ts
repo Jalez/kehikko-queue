@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 import { DIR, mcp, stream, toldOf, useQueue } from '../doors.ts'
 import { Queue } from '../queue/queue.ts'
-import { NEWS, OUTPUT_EVENTS, RUNS_EVENTS, RUNS_TOPIC, forgetSaid, statTimers, stopWatching, useWatches, waitingMoved } from '../live.ts'
+import { NEWS, OUTPUT_EVENTS, RUNS_EVENTS, RUNS_TOPIC, cpuPoint, forgetSaid, sampling, statTimers, stopWatching, useWatches, waitingMoved } from '../live.ts'
 
 /**
  * The server's side of "the page never polls": the streams, called as the doors call them, with an
@@ -54,16 +54,17 @@ afterAll(() => {
 })
 
 describe('the queue stream', () => {
-  test('opens with the news once, then news when queue_run asks, when the run ends, and when queue_cancel cancels', async () => {
+  test('opens with the whole queue and the chart\'s points, then the change itself when queue_run asks, when the run ends, and when queue_cancel cancels', async () => {
     const page = open(RUNS_EVENTS)
-    expect(page.heard).toEqual([NEWS])
+    expect(page.heard).toEqual([{ feed: expect.objectContaining({ full: true, runs: expect.any(Array) }), points: expect.any(Array) }])
     expect(watching(RUNS_TOPIC)).toBe(1)
 
     const ran = await call('queue_run', { command: ['sh', '-c', 'bun -e "await Bun.sleep(300)"'], cwd: tmpdir(), label: 'short' })
     const id = /Queued (r[0-9a-z]+)/.exec(ran)![1]!
     await settle()
-    /* Asked for and started in one breath: one piece of news. */
+    /* Asked for and started in one breath: one change, carrying the run, so the page asks nothing. */
     expect(page.heard.length).toBe(2)
+    expect(page.heard[1]).toEqual({ feed: expect.objectContaining({ full: false, runs: [expect.objectContaining({ id })] }) })
 
     await queue().wait(id, 5000)
     await settle()
@@ -82,24 +83,43 @@ describe('the queue stream', () => {
     expect(watching(RUNS_TOPIC)).toBe(0)
   })
 
-  test('nothing changing says nothing: no news on a clock', async () => {
+  test('nothing changing says nothing about the queue: no news on a clock', async () => {
     const page = open(RUNS_EVENTS)
     await settle(1000)
-    expect(page.heard).toEqual([NEWS])
+    expect(page.heard.length).toBe(1)
     page.close()
   })
 
-  test('the queue’s look at the load tells the page only when what a waiting run says has moved', async () => {
+  test('the page\'s CPU sampler runs only while a page follows the queue, and each point goes to it as it is', () => {
+    expect(sampling()).toBe(false)
+    const one = open(RUNS_EVENTS)
+    const two = open(RUNS_EVENTS)
+    expect(sampling()).toBe(true)
+    const point = { at: 1, span: 2000, load: 1, idle: 50, pressure: null, cores: [50, 50] }
+    cpuPoint(point)
+    expect(one.heard.at(-1)).toEqual({ point })
+    one.close()
+    expect(sampling()).toBe(true)
+    two.close()
+    expect(sampling()).toBe(false)
+    /* With nobody following, a look publishes nothing. */
+    const heard = two.heard.length
+    cpuPoint(point)
+    expect(two.heard.length).toBe(heard)
+  })
+
+  test('the queue’s look at the machine pushes only when what a waiting run says has moved', async () => {
     const page = open(RUNS_EVENTS)
-    waitingMoved(() => 'Next: held: CPU 91% busy')
+    const ran = await call('queue_run', { command: ['true'], cwd: tmpdir() })
+    expect(ran).toContain('Queued')
     await settle()
-    expect(page.heard.length).toBe(2)
-    waitingMoved(() => 'Next: held: CPU 91% busy')
+    const base = page.heard.length
+    /* What a waiting run says is in the queue it pushes: a word that moved with the queue the same pushes nothing. */
+    waitingMoved(() => 'Next: held: 1 core free, needs 2')
     await settle()
-    expect(page.heard.length).toBe(2)
-    waitingMoved(() => 'Next: held: CPU 85% busy')
+    waitingMoved(() => 'Next: held: 1 core free, needs 2')
     await settle()
-    expect(page.heard.length).toBe(3)
+    expect(page.heard.length).toBe(base)
     page.close()
   })
 })

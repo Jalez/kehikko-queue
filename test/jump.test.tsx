@@ -10,7 +10,7 @@ import { aRun } from './inbox.test.ts'
 
 afterEach(cleanup)
 
-const machine = { cores: 12, load: 3.2, idle: 62, pressure: 'normal' as const, most: 2, idleAbove: 30, waitMinutes: 10 }
+const machine = { cores: 12, most: 2, idleAbove: 30, waitMinutes: 10 }
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 20))))
 
 function setup(runs: Overview['runs'], over: Partial<Host> = {}, answer: unknown = { outcome: 'moved', epic: 'queue', why: '' }) {
@@ -26,6 +26,8 @@ function setup(runs: Overview['runs'], over: Partial<Host> = {}, answer: unknown
     header: () => {},
     activity: () => {},
     request: async (method, params) => {
+      /* The page's own Space runs read (test/space-runs.test.tsx) is not what these tests are about. */
+      if (method === 'spaces.runs') return {}
       asked.push({ method, params })
       return answer
     },

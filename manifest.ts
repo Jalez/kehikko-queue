@@ -12,7 +12,7 @@ export const HELP = {
     {
       title: 'What it shows',
       points: [
-        'At the top, three tiles: the queue (running and waiting), the strain on the computer against the limit above which new runs wait, and the latest results. A short container shows only these.',
+        'At the top, two tiles: the queue (running and waiting), and the whole computer — every core and the total, as a share of all its cores, measured every 2 seconds while the page is open — with why the next run waits ("1 core free, needs 2"). A short container shows only these.',
         'Below, every run, grouped waiting, running and finished, with its kind: verify for tests, typecheck, e2e, build, task for other heavy work, push for a pre-push hook, review. A waiting run says who asked and its place in line.',
         'Dev servers that agents have leased, each with its port, who leased it and until when.',
         'With more room, each run’s output, the session and epic it came from, the change it is for, and how long it waited and ran.',
@@ -121,6 +121,8 @@ export const DECLARED: Manifest = manifestSchema.parse({
   extensions: { emits: [], consumes: [] },
   /* Runs are this computer's, not a part's: nothing to narrow. */
   partless: 'A queued run is this computer\'s, for a change or an issue, never for a part of an epic.',
+  /* News (protocol 2.146.0): Space runs re-reads `spaces.runs` when the host's `CONTENT_SPACES` moves, never on a clock. */
+  reacts: ['content'],
   declares: {
     protocol: `>=${PROTOCOL} <${PROTOCOL + 1}`,
     /* Only what is called. activity:report for `activity.set`: every run of the last day is in the Inbox, quietly: nothing needs the person.
@@ -128,8 +130,10 @@ export const DECLARED: Manifest = manifestSchema.parse({
        agents:message for `messages.notify` (protocol 2.54.0): a run's result told to the session that asked, when nobody read it (`queue/reports.ts`).
        state:keep for `state.set` (protocol 2.70.0): the kept view, the list's scroll position given back on the next greeting.
        app:restart for `restart.release` (protocol 2.110.0): an app restart the host asked to have held goes when its turn comes, or is called off when the person cancels it here.
+       spaces:read for `spaces.runs` (protocol 2.161.0): the Space runs section, the runs the open project's spaces started, at work and waiting.
+       spaces:links for `spaces.unqueue` (protocol 2.161.0): the person's cancel of one waiting start, on their press only.
        The header declares nothing, so no item's value is kept or pressed back. */
-    uses: ['activity:report', 'view:navigate', 'agents:message', 'state:keep', 'settings:open', 'app:restart'],
+    uses: ['activity:report', 'view:navigate', 'agents:message', 'state:keep', 'settings:open', 'app:restart', 'spaces:read', 'spaces:links'],
     /* The jump-into button's view.goto carries the run's project (when it is not the open one) and
        the session that asked for it (protocol 2.28.0): a host before 2.28 is not asked. */
     navigates: ['project', 'show'],
