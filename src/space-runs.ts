@@ -9,7 +9,8 @@ import { clock, type Tip } from './glance.ts'
  * no limit line and its tooltip says each project's. Pure: the page draws it, the tests read it.
  *
  * The host is the one writer of these runs, their queues and limits; Queue only reads them (`spaces.runs`, filed under
- * `spaces:read`) and re-reads when the host's news on `CONTENT_SPACES` moves — never on a clock. Cancelling a waiting
+ * `spaces:read`) and re-reads when the host's news on them moves (`CONTENT_SPACES_EVERYWHERE` where the host says it, else
+ * `CONTENT_SPACES`) — never on a clock. Cancelling a waiting
  * start (`spaces.unqueue`) is the person's alone: sent on their press, never by an agent, never on its own.
  */
 
@@ -32,7 +33,17 @@ const inProject = (names: ReadonlyMap<string, string>, id: string | undefined): 
 
 /** The print of that news in a context: a new print is a reason to read again. */
 export function spaceRunsStamp(context: Parameters<typeof newsStamp>[0]): string {
-  return newsStamp(context, { topics: SPACE_RUNS_TOPICS })
+  return newsStamp(context, { topics: spaceRunsTopicsIn(context) })
+}
+
+/**
+ * The topics a read follows in a context: every project's alone once the host has said it, since the open project's
+ * `CONTENT_SPACES` also moves on every Inbox turn and tree edit, which move no run; both while it has not (a host before
+ * 2.168.0, or one that has not moved it since it started), so an older host is still heard.
+ */
+export function spaceRunsTopicsIn(context: Parameters<typeof newsStamp>[0]): readonly string[] {
+  const everywhere = (context?.content ?? []).some((one) => one.source === CONTENT_SPACES_EVERYWHERE)
+  return everywhere ? [CONTENT_SPACES_EVERYWHERE] : SPACE_RUNS_TOPICS
 }
 
 /** What the host answered, checked against the protocol; null when it is not that (an older host, or a refusal). */

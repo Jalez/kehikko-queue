@@ -168,6 +168,26 @@ describe('the Space runs section', () => {
     expect(reads(calls)).toBe(3)
   })
 
+  test('a host that says every project\'s runs: idle while only the open project\'s spaces move, read when the runs move', async () => {
+    const both = (spaces: string, runs: string) =>
+      ({ content: [{ source: CONTENT_SPACES, epic: null, at: spaces }, { source: CONTENT_SPACES_EVERYWHERE, epic: null, at: runs }] }) as unknown as Host['context']
+    const { host, calls } = hostWith(ANSWER, { context: both('2026-12-10T10:00:00.000Z', '2026-12-10T10:00:00.000Z') })
+    const view = render(<Screen host={host} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle()
+    const before = reads(calls)
+    /* Ten moves of the open project's spaces (Inbox turns, a tree edit) with the runs news still: not one read. */
+    for (let minute = 1; minute <= 10; minute++) {
+      view.rerender(<Screen host={{ ...host, context: both(`2026-12-10T10:${String(minute).padStart(2, '0')}:00.000Z`, '2026-12-10T10:00:00.000Z') }} api={api()} box={{ width: 600, height: 800 }} />)
+      await settle(60)
+    }
+    expect(reads(calls) - before).toBe(0)
+    /* The runs moved: read once, and what it answers is drawn. */
+    view.rerender(<Screen host={{ ...host, context: both('2026-12-10T10:10:00.000Z', '2026-12-10T10:11:00.000Z') }} api={api()} box={{ width: 600, height: 800 }} />)
+    await settle(120)
+    expect(reads(calls) - before).toBe(1)
+    expect(screen.getByRole('region', { name: 'Space runs' }).textContent).toContain('Login form')
+  })
+
   test('Cancel sends spaces.unqueue for that start on the press, and only then; a no is said', async () => {
     const { host, calls } = hostWith()
     render(<Screen host={host} api={api()} box={{ width: 600, height: 800 }} />)
