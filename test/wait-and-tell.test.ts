@@ -176,6 +176,16 @@ describe('queue_run answers how to wait as long as it takes (#27)', () => {
     expect(ran.text).toContain('Read it yourself and no notice comes.')
     await q.wait(id, 5000)
   })
+  test('said in few words, every fact kept: background wait, its exit code, queue_wait and its limit, the notice', () => {
+    const said = waitSaid('r1', true).join('\n')
+    expect(said).toContain(waitLine('r1'))
+    expect(said).toContain('background shell command')
+    expect(said).toContain("exits with the run's exit code")
+    expect(said).toContain('queue_wait with id r1 (30 min a call)')
+    expect(said).toContain('one-line notice')
+    expect(said).toContain('so you may end your turn')
+    expect(said.length - waitLine('r1').length).toBeLessThan(330)
+  })
   test('without a place there is no notice to promise', () => {
     expect(waitSaid('r1', false).join('\n')).not.toContain('notice')
   })

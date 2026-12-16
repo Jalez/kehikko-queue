@@ -426,13 +426,15 @@ export async function waitTelling(q: Queue, id: string, ms: number, tick?: (said
   }
 }
 
-/** The lines `queue_run` answers after the run is queued: how to wait on it, and what Kehikot will do. */
+/**
+ * The lines `queue_run` answers after the run is queued: how to wait on it, and what Kehikot will do. Said on every
+ * run, so in as few words as say it all: the wait line as a background command and what it exits with, queue_wait
+ * and its limit, and (placed) the notice and how to have none.
+ */
 export function waitSaid(id: string, placed: boolean): string[] {
   return [
-    `To wait for it as long as it takes, run this as a background shell command (Claude Code: Bash with run_in_background: true): ${waitLine(id)}`
-    + ' — it prints the run\'s output and exits with its exit code, and you are woken when it exits. Or call queue_wait with id '
-    + `${id} (at most 30 min a call; call it again while it is not finished).`,
-    placed ? 'If nobody reads its result within a minute of its end (queue_wait, queue_status with its id), Kehikot types a one-line notice of it into this session (when your person lets messages wake sessions), so you may end your turn. Read it yourself and no notice comes.' : '',
+    `Wait: ${waitLine(id)} as a background shell command (Claude Code: run_in_background), which exits with the run's exit code; or queue_wait with id ${id} (30 min a call).`,
+    placed ? 'Unread a minute after it ends, Kehikot types a one-line notice of it here, so you may end your turn. Read it yourself and no notice comes.' : '',
   ].filter(Boolean)
 }
 
