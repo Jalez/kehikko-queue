@@ -17,19 +17,19 @@ import { GUARD_PATTERN, GUARD_SCRIPT, guardsSchema, type Guard } from 'kehikot-m
  * Modules (`guard_commands`, `guard_scripts`, `guard_direct`), or turns it off (`guards`). Pure.
  */
 
-export const HEAVY_COMMANDS = [
+const HEAVY_COMMANDS = [
   'tsc', 'vue-tsc', 'tsgo', 'vitest', 'jest', 'bun test', 'playwright test',
   'vite build', 'next build', 'astro build', 'bun build', 'webpack', 'rollup', 'tsup',
   'bun install', 'bun i', 'npm ci', 'npm install', 'npm i', 'pnpm install', 'pnpm i', 'yarn install',
 ] as const
 
-export const HEAVY_SCRIPTS = [
+const HEAVY_SCRIPTS = [
   'test', 'test:unit', 'test:e2e', 'test:integration', 'test:all', 'test:ci', 'test:coverage', 'test:browser', 'test:run',
   'e2e', 'typecheck', 'type-check', 'check-types', 'types', 'tsc', 'build', 'build:all', 'build:prod',
 ] as const
 
 /** Asking a tool what it is passes: nothing heavy runs. */
-export const ALWAYS_DIRECT = ['tsc --version', 'tsc -v', 'tsc --help', 'vitest --version', 'jest --version', 'playwright --version', 'bun test --help'] as const
+const ALWAYS_DIRECT = ['tsc --version', 'tsc -v', 'tsc --help', 'vitest --version', 'jest --version', 'playwright --version', 'bun test --help'] as const
 
 /**
  * Commands that MAY wait, a net for the protocol's reader, which splits words and cannot tell a
@@ -38,10 +38,10 @@ export const ALWAYS_DIRECT = ['tsc --version', 'tsc -v', 'tsc --help', 'vitest -
  * runs (`bin/waiting.ts`: tokens, never text), refuses a wait naming the word that matched and where
  * (issue #48; for CI it points at Kehikot's own `watch`, Jalez/kehikko#567), and runs the rest at once.
  */
-export const WAITING_COMMANDS = ['sleep', 'usleep', 'watch', 'until', 'while *', 'do sleep', 'do usleep', 'do watch', 'uptime', 'sysctl *', 'cat /proc/loadavg', 'head /proc/loadavg', 'tail /proc/loadavg'] as const
+const WAITING_COMMANDS = ['sleep', 'usleep', 'watch', 'until', 'while *', 'do sleep', 'do usleep', 'do watch', 'uptime', 'sysctl *', 'cat /proc/loadavg', 'head /proc/loadavg', 'tail /proc/loadavg'] as const
 
-export const DEV_COMMANDS = ['vite', 'next dev', 'astro dev', 'nuxt dev', 'webpack serve', 'webpack-dev-server'] as const
-export const DEV_SCRIPTS = ['dev', 'start', 'serve', 'preview', 'storybook'] as const
+const DEV_COMMANDS = ['vite', 'next dev', 'astro dev', 'nuxt dev', 'webpack serve', 'webpack-dev-server'] as const
+const DEV_SCRIPTS = ['dev', 'start', 'serve', 'preview', 'storybook'] as const
 
 export interface GuardSettings {
   /** False: Queue declares no guards. */
