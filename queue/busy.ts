@@ -37,9 +37,6 @@ export interface Busy {
  */
 export const IDLE_DEFAULT = 15
 
-/** A machine with nothing known of it: nothing holds. */
-export const UNKNOWN_BUSY: Busy = { load: 0, idle: null, pressure: null }
-
 /** The kernel's level (`kern.memorystatus_vm_pressure_level`: 1, 2, 4) as a word; null for anything else. */
 export function pressureOf(level: number): Pressure | null {
   return level === 1 ? 'normal' : level === 2 ? 'warn' : level === 4 ? 'critical' : null

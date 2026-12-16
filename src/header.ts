@@ -12,10 +12,6 @@ import { headerItemsSchema, type HeaderItem, type ModuleScope } from 'kehikot-mo
  */
 export type Showing = 'here' | 'all'
 
-export const SHOWING: readonly Showing[] = ['here', 'all']
-
-export const LABEL_FIT = 24
-
 /** What the page shows at a scope: the open project's runs at `project` (when one is open), else every project's. */
 export function showingOf(scope: ModuleScope | undefined, projectPath: string | null): Showing {
   return scope === 'project' && projectPath ? 'here' : 'all'

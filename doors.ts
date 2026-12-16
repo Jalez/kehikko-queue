@@ -126,14 +126,6 @@ export function leases(): Leases {
   }
   return leasesHeld
 }
-/** For tests: use these leases. */
-export function useLeases(one: Leases | null): void {
-  if (leaseTimer && one !== leasesHeld) {
-    clearInterval(leaseTimer)
-    leaseTimer = null
-  }
-  leasesHeld = one
-}
 
 /* ------------------------------------------------------------------ *
  * Telling the asker (protocol 2.54.0, `messages.notify`)

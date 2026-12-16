@@ -34,7 +34,8 @@ export function useSpaceRuns(host: Pick<Host, 'where' | 'request' | 'context' | 
   useEffect(() => {
     void read()
   }, [read])
-  useNews(spaceRunsStamp(host.context), host.visible ?? true, () => void read())
+  /* No safety clock (protocol 2.179.0's `safetyMs` default): this page reads on news only, as the tests pin. */
+  useNews(spaceRunsStamp(host.context), host.visible ?? true, () => void read(), { safetyMs: 0 })
   const tick = useCallback((at: number) => setPoints((was) => spaceRunsCarried(was, at)), [])
   return { runs, points, tick }
 }
