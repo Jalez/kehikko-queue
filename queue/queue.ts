@@ -205,11 +205,12 @@ export interface QueueOptions {
    */
   envNote?(run: Run): string | null
   /**
-   * Told once when a run ends, however it ended, with whether anyone was waiting on it at that moment
-   * (`watch`: a `queue_wait`, a CLI following it). Not told for a run its own asker cancelled.
+   * Told once when a run ends, however it ended. Not told for a run its own asker cancelled. Whether anybody waits
+   * on it then says nothing: a wait can end before its answer arrives, so only a result that was handed over
+   * counts (`read`).
    */
-  ended?(run: Run, watched: boolean): void
-  /** Told when somebody reads a run's result or starts waiting on it (`watch`, `read`): a report held for it is not needed. */
+  ended?(run: Run): void
+  /** Told when the session that asked for a run was handed its result (`read`): a report of it is not needed. */
   read?(id: string): void
 }
 
@@ -232,6 +233,20 @@ function owns(run: Run, by: By): boolean {
   const session = run.asker.via === 'cli' ? sessionIdOf(run.asker) : null
   if (!session) return false
   return by.conversation === session || by.shell === session
+}
+
+/** Who reads a result: as `By`, or a shell that names no session and no place (`unnamed`). */
+export type Reader = { key?: string | null; token?: string | null; conversation?: string | null; shell?: string | null; unnamed?: boolean }
+
+/**
+ * Whether a reader of a run's result is the session that asked for it (Jalez/kehikko#1066): only then is its report
+ * taken back. Another session that looks at the run has not told the asker anything. A shell that names nobody counts
+ * as the asker: the line that waits for a run is handed to the asker alone, and an older CLI says no name.
+ */
+export function readByAsker(run: Run, by: Reader): boolean {
+  if (by.unnamed || owns(run, by)) return true
+  const asker = [run.asker.conversation, run.asker.session, run.asker.address?.session].filter((one): one is string => Boolean(one))
+  return [by.conversation, by.shell].some((one) => Boolean(one) && asker.includes(one!))
 }
 
 /** Why a caller may not cancel a run without a reason, and the ways out (issues #55, #60). */
@@ -258,8 +273,6 @@ export class Queue {
   /** The PATH each running run was started with: what a failure that was the environment names (`missingToolSaid`). */
   readonly #paths = new Map<string, string>()
   readonly #waiters = new Set<() => void>()
-  /** How many are waiting on each run now (`watch`). */
-  readonly #watched = new Map<string, number>()
   readonly #clock: () => number
   readonly #spawner: Spawner
   #timer: ReturnType<typeof setInterval> | null = null
@@ -588,27 +601,20 @@ export class Queue {
     })
   }
 
-  /** Say that someone waits on this run until the returned function is called: its end is then not news (`ended`). */
-  watch(id: string): () => void {
-    this.#watched.set(id, (this.#watched.get(id) ?? 0) + 1)
-    this.read(id)
-    let done = false
-    return () => {
-      if (done) return
-      done = true
-      const left = (this.#watched.get(id) ?? 1) - 1
-      if (left > 0) this.#watched.set(id, left)
-      else this.#watched.delete(id)
-    }
-  }
-
-  /** Somebody read how this run came out (`queue_status` with its id): its end is no longer news to tell. */
-  read(id: string): void {
+  /**
+   * Somebody was handed how this run came out. By the session that asked (`readByAsker`), its end is no longer news to
+   * tell; by anybody else, the asker has still to hear it. A run that has not ended has no result to read. Answers
+   * whether it counted.
+   */
+  read(id: string, by: Reader): boolean {
+    const run = this.#runs.get(id)
+    if (!run || !ended(run.state) || !readByAsker(run, by)) return false
     try {
       this.options.read?.(id)
     } catch {
       /* Telling is a courtesy: it never stops the queue. */
     }
+    return true
   }
 
   /** Listen for any change. Returns the unlisten. */
@@ -828,7 +834,7 @@ export class Queue {
   /** Tell `ended` once about a run that ended. */
   #told(run: Run): void {
     try {
-      this.options.ended?.(run, (this.#watched.get(run.id) ?? 0) > 0)
+      this.options.ended?.(run)
     } catch {
       /* Telling is a courtesy: it never stops the queue. */
     }

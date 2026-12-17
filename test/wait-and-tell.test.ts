@@ -7,8 +7,8 @@ import { LIMITS } from 'kehikot-module-protocol'
 import { beforeInfo } from 'kehikot-module-protocol/serve'
 
 import { follow, parse } from '../bin/kehikot-queue.ts'
-import { ASK, mcp, noticeFor, notify, progressSaid, span, tools, waitLine, waitSaid, waitTelling } from '../doors.ts'
-import { cliDoor, TOKEN_HEADER, type CliDoorOptions } from '../queue/cli-door.ts'
+import { ASK, mcp, noticeFor, notify, progressSaid, span, takeBack, tools, waitLine, waitSaid, waitTelling } from '../doors.ts'
+import { cliDoor, PLACE_HEADER, TOKEN_HEADER, type CliDoorOptions } from '../queue/cli-door.ts'
 import { checkFolder, hasMiseConfig, nodeModulesSaid, preflightRefusal, signatureOf, untrustedOf } from '../queue/preflight.ts'
 import { Queue, type Ask, type Run } from '../queue/queue.ts'
 import { CLI, fill, skillTemplate } from '../skills.ts'
@@ -28,10 +28,12 @@ const scratch = () => {
   return dir
 }
 let q: Queue
-let ended: Array<{ id: string; watched: boolean }>
+let ended: string[]
+let read: string[]
 beforeEach(() => {
   ended = []
-  q = new Queue({ dir: scratch(), capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run, watched) => ended.push({ id: run.id, watched }) })
+  read = []
+  q = new Queue({ dir: scratch(), capacity: () => ({ most: 2, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run) => ended.push(run.id), read: (id) => read.push(id) })
 })
 afterEach(() => {
   q.stop()
@@ -52,32 +54,32 @@ const ask = (argv: string[], over: Partial<Ask> = {}): Ask => ({
   ...over,
 })
 
-describe('the queue says when a run ends, and whether anyone waited on it', () => {
-  test('nobody waiting: told unwatched, once', async () => {
+describe('the queue says when a run ends, and who read it', () => {
+  test('told once when it ends; nobody read it', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'exit 0']))
     await q.wait(run.id, 5000)
-    expect(ended).toEqual([{ id: run.id, watched: false }])
+    expect(ended).toEqual([run.id])
+    expect(read).toEqual([])
   })
-  test('a watcher at the end: told watched; released, unwatched', async () => {
-    const one = q.enqueue(ask(['sh', '-c', 'sleep 0.3']))
-    const release = q.watch(one.id)
-    await q.wait(one.id, 5000)
-    release()
-    release()
-    const two = q.enqueue(ask(['sh', '-c', 'sleep 0.3']))
-    const gone = q.watch(two.id)
-    gone()
-    await q.wait(two.id, 5000)
-    expect(ended).toEqual([{ id: one.id, watched: true }, { id: two.id, watched: false }])
+  test('a reader is the asker by its token, key or conversation, or a shell that names nobody; never another session, never before the end', async () => {
+    const run = q.enqueue(ask(['sh', '-c', 'sleep 0.2']))
+    expect(q.read(run.id, { token: PLACE })).toBe(false)
+    await q.wait(run.id, 5000)
+    expect(q.read(run.id, { token: 'O'.repeat(32), conversation: 'c2' })).toBe(false)
+    expect(q.read(run.id, { shell: 'c2' })).toBe(false)
+    expect(q.read(run.id, {})).toBe(false)
+    expect(read).toEqual([])
+    for (const by of [{ token: PLACE }, { key: run.key }, { conversation: 'c1' }, { shell: 'c1' }, { unnamed: true }]) expect(q.read(run.id, by)).toBe(true)
+    expect(read).toHaveLength(5)
   })
   test('the asker’s own cancel is not news; the person’s is', () => {
-    const held = new Queue({ dir: scratch(), capacity: () => ({ most: 0, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run, watched) => ended.push({ id: run.id, watched }) })
+    const held = new Queue({ dir: scratch(), capacity: () => ({ most: 0, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), ended: (run) => ended.push(run.id), read: (id) => read.push(id) })
     const mine = held.enqueue(ask(['true']))
     const theirs = held.enqueue(ask(['true']))
     held.cancel(mine.id, { token: PLACE })
     held.cancel(theirs.id, { person: true })
     held.stop()
-    expect(ended.map((one) => one.id)).toEqual([theirs.id])
+    expect(ended).toEqual([theirs.id])
   })
 })
 
@@ -173,7 +175,7 @@ describe('queue_run answers how to wait as long as it takes (#27)', () => {
     expect(ran.text).toContain('run_in_background')
     expect(ran.text).toContain(`queue_wait with id ${id}`)
     expect(ran.text).toContain('Kehikot types a one-line notice')
-    expect(ran.text).toContain('Read it yourself and no notice comes.')
+    expect(ran.text).toContain('Read it yourself and no notice comes (read in its log: queue_status with seen).')
     await q.wait(id, 5000)
   })
   test('said in few words, every fact kept: background wait, its exit code, queue_wait and its limit, the notice', () => {
@@ -184,7 +186,7 @@ describe('queue_run answers how to wait as long as it takes (#27)', () => {
     expect(said).toContain('queue_wait with id r1 (30 min a call)')
     expect(said).toContain('one-line notice')
     expect(said).toContain('so you may end your turn')
-    expect(said.length - waitLine('r1').length).toBeLessThan(330)
+    expect(said.length - waitLine('r1').length).toBeLessThan(385)
   })
   test('without a place there is no notice to promise', () => {
     expect(waitSaid('r1', false).join('\n')).not.toContain('notice')
@@ -227,13 +229,14 @@ describe('queue_wait, streamed: progress, and the watch ends with the caller (#2
 
   test('with a progressToken and server-sent events: progress, then the result', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'sleep 0.4; echo done']))
-    const got = (await post({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'queue_wait', arguments: { id: run.id, timeout_seconds: 10 }, _meta: { progressToken: 'p1' } } }, 'application/json, text/event-stream'))!
+    const got = (await post({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'queue_wait', arguments: { id: run.id, timeout_seconds: 10, key: run.key }, _meta: { progressToken: 'p1' } } }, 'application/json, text/event-stream'))!
     expect(got.headers.get('content-type')).toBe('text/event-stream')
     const events = (await got.text()).split('\n\n').filter(Boolean).map((one) => JSON.parse(one.replace(/^event: message\ndata: /, '')))
     const last = events.at(-1)
     expect(last).toMatchObject({ jsonrpc: '2.0', id: 7 })
     expect(last.result.content[0].text).toContain('passed')
-    expect(ended).toEqual([{ id: run.id, watched: true }])
+    expect(events.filter((one) => one.method).every((one) => one.params.message)).toBe(true)
+    expect(read).toEqual([run.id])
   })
   test('progress is said while it waits, where the run stands', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'sleep 0.4']))
@@ -256,41 +259,41 @@ describe('queue_wait, streamed: progress, and the watch ends with the caller (#2
     expect(body.id).toBe(9)
     expect(body.result.content[0]!.text).toContain('This computer')
   })
-  test('a caller that goes away ends the wait and the watch, so the end is told as a notice', async () => {
+  test('a caller that went away before the result was handed nothing, so the end is still told as a notice', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'sleep 0.6']))
-    const quick = cliDoor({
-      queue: () => q,
-      token: () => TOKEN,
-      mcp: async (_rpc, _query, tick) => {
-        const release = q.watch(run.id)
-        try {
-          await waitTelling(q, run.id, 10_000, tick, 50)
-        } finally {
-          release()
-        }
-        return { status: 200, body: {} }
-      },
-    })
-    const request = new Request('http://127.0.0.1:8110/mcp', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'queue_wait', arguments: { id: run.id }, _meta: { progressToken: 1 } } }),
-    })
-    const got = (await quick(request, beforeInfo(request)))!
+    const got = (await post({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'queue_wait', arguments: { id: run.id, timeout_seconds: 10, key: run.key }, _meta: { progressToken: 1 } } }, 'text/event-stream'))!
     await new Promise((done) => setTimeout(done, 100))
     await got.body!.cancel()
     await q.wait(run.id, 5000)
-    expect(ended).toEqual([{ id: run.id, watched: false }])
+    await new Promise((done) => setTimeout(done, 100))
+    expect(ended).toEqual([run.id])
+    expect(read).toEqual([])
   })
 })
 
-describe('the CLI follow is a watch (#27, #106)', () => {
-  test('a run followed to its end is told watched', async () => {
+describe('following it from a shell reads it, for the session that asked (#27, #106)', () => {
+  const followed = async (id: string, over: { query?: string; place?: string } = {}) => {
+    const request = new Request(`http://127.0.0.1:8110/api/queue/follow?id=${id}${over.query ?? ''}`, { headers: { [TOKEN_HEADER]: TOKEN, ...(over.place ? { [PLACE_HEADER]: over.place } : {}) } })
+    return (await cliDoor({ queue: () => q, token: () => TOKEN, everyMs: 50 })(request, beforeInfo(request)))!
+  }
+  test('to its end: read, also by a shell that names nobody', async () => {
     const run = q.enqueue(ask(['sh', '-c', 'sleep 0.2; echo hi']))
-    const request = new Request(`http://127.0.0.1:8110/api/queue/follow?id=${run.id}`, { headers: { [TOKEN_HEADER]: TOKEN } })
-    const got = (await cliDoor({ queue: () => q, token: () => TOKEN, everyMs: 50 })(request, beforeInfo(request)))!
-    await got.text()
-    expect(ended).toEqual([{ id: run.id, watched: true }])
+    for (const over of [{}, { query: '&session=c1' }, { place: PLACE }]) await (await followed(run.id, over)).text()
+    expect(read).toEqual([run.id, run.id, run.id])
+  })
+  test('another session’s shell: not read', async () => {
+    const run = q.enqueue(ask(['sh', '-c', 'exit 1']))
+    await (await followed(run.id, { query: '&session=c2' })).text()
+    expect(ended).toEqual([run.id])
+    expect(read).toEqual([])
+  })
+  test('a shell that stopped waiting: not read', async () => {
+    const run = q.enqueue(ask(['sh', '-c', 'sleep 0.4']))
+    const got = await followed(run.id)
+    await got.body!.cancel()
+    await q.wait(run.id, 5000)
+    await new Promise((done) => setTimeout(done, 150))
+    expect(read).toEqual([])
   })
 })
 
@@ -346,19 +349,32 @@ describe('telling the session that asked (protocol 2.54.0)', () => {
       asked.push({ method, params })
       return { ok: true, data: { outcome: 'sent', id: 1, why: '' } }
     }) as never
-    expect(await notify(PLACE, noticeFor(ranRun()), fake)).toBe('told')
-    expect(asked[0]).toMatchObject({ method: 'messages.notify', params: { token: PLACE, kind: 'report' } })
+    expect(await notify(PLACE, noticeFor(ranRun()), 'key-0001', fake)).toEqual({ told: 'told', id: 1 })
+    expect(asked[0]).toMatchObject({ method: 'messages.notify', params: { token: PLACE, kind: 'report', key: 'key-0001' } })
     expect(String(asked[0]!.params.body)).toContain('passed (exit 0)')
     const declined = (async () => ({ ok: true, data: { outcome: 'declined', id: null, why: 'too many' } })) as never
-    expect(await notify(PLACE, 'x', declined)).toBe('refused')
+    expect(await notify(PLACE, 'x', undefined, declined)).toEqual({ told: 'refused', id: null })
   })
   test('a host too old is gone; none at all is refused, and neither throws', async () => {
     const old = (async () => ({ ok: false, why: 'too old', declined: 'host-too-old' })) as never
-    expect(await notify(PLACE, 'x', old)).toBe('gone')
+    expect(await notify(PLACE, 'x', undefined, old)).toEqual({ told: 'gone', id: null })
+    expect(await takeBack(PLACE, 1, old)).toBe('handed')
     const throws = (async () => {
       throw new Error('boom')
     }) as never
-    expect(await notify(PLACE, 'x', throws)).toBe('refused')
+    expect(await notify(PLACE, 'x', undefined, throws)).toEqual({ told: 'refused', id: null })
+    expect(await takeBack(PLACE, 1, throws)).toBe('away')
+  })
+})
+
+describe('taking a report back (protocol 2.194.0, Jalez/kehikko#1066)', () => {
+  test('by its id and the asker’s token; the host says whether the session had it', async () => {
+    const asked: unknown[] = []
+    const answers = (withdrawn: number[]) => (async (method: string, params: unknown) => (asked.push({ method, params }), { ok: true, data: { withdrawn } })) as never
+    expect(await takeBack(PLACE, 7, answers([7]))).toBe('taken')
+    expect(asked).toEqual([{ method: 'messages.withdraw', params: { token: PLACE, ids: [7] } }])
+    expect(await takeBack(PLACE, 7, answers([]))).toBe('handed')
+    expect(await takeBack(PLACE, 7, (async () => ({ ok: false, why: 'no host answered' })) as never)).toBe('away')
   })
 })
 

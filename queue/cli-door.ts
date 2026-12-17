@@ -5,7 +5,7 @@ import { argvOf, cwdOf, epicOf, expectOf, kindOf, labelOf, refsOf } from './asks
 import { runEnv } from './env.ts'
 import { originFromCwd, originFromPlace } from './origin-find.ts'
 import { checkFolder, preflightRefusal, wouldFail } from './preflight.ts'
-import { ended, type Asker, type Queue } from './queue.ts'
+import { ended, type Asker, type Queue, type Reader } from './queue.ts'
 import { rangeOf, TTL_DEFAULT_MS, type Leases } from './leases.ts'
 import { placeSaid } from './who.ts'
 import { projectOf } from '../store.ts'
@@ -27,7 +27,7 @@ import { refusalFor } from '../bin/waiting.ts'
  *                            → { ok, id, key, warn, run, told }, or { ok: false, refused: true, error } when the folder is not ready
  *                            (its preflight failed, or a built-in check says it would fail): not queued, and not to be
  *                            run outside the queue either.
- *    GET  /api/queue/follow  ?id=&from=  → one JSON object per line: { run } as it changes, { out } as
+ *    GET  /api/queue/follow  ?id=&from=&session=  (and the place token in `PLACE_HEADER`: who reads the result) → one JSON object per line: { run } as it changes, { out } as
  *                            output arrives (from byte `from`), and last { end: run } when it ended.
  *    POST /api/queue/cancel  { id, key? | place? | session?, reason? }: the run's key, or the place token / session name of the shell that asked;
  *                            any other run with a reason, kept on it with that session and place (issue #60)
@@ -38,6 +38,8 @@ import { refusalFor } from '../bin/waiting.ts'
  */
 
 export const TOKEN_HEADER = 'x-kehikot-queue-token'
+/** The place token of the shell that follows a run, when it has one: a header, never in an address. */
+export const PLACE_HEADER = 'x-kehikot-place'
 const BODY_MOST = 1024 * 1024
 
 const refuse = (status: number, error: string) => Response.json({ ok: false, error }, { status })
@@ -62,7 +64,8 @@ export interface CliDoorOptions {
   vouchPress?: (pass: string) => Promise<PressPassResult | null>
   /**
    * The MCP door: every call to `/mcp` is answered through it here (`mcpCall`), a `queue_wait` as a stream: `tick` is told
-   * how the run stands every so often, and throws once the caller has gone, which ends the wait.
+   * how the run stands every so often, and throws once the caller has gone, which ends the wait. Told '' it only
+   * does the latter: asked before a result counts as read.
    */
   mcp?: (rpc: McpCall, query: URLSearchParams, tick: (said: string) => void) => Promise<{ status: number; body: unknown }>
 }
@@ -89,8 +92,8 @@ const rpcError = (status: number, code: number, message: string) => Response.jso
  * on. An `initialize` says the tools can change (`sayingListChanged`), as the doors would have.
  *
  * A `queue_wait` call (issue #27) is answered as a stream so that the wait ends when its caller goes
- * away: a client that gives up on a long tool call must not keep the run "watched", or its end would
- * not be told to the session as a notice. A client that takes server-sent events and sent a
+ * away: a client that gave up on a long tool call was handed nothing, so the run's end is still told to
+ * the session as a notice. A client that takes server-sent events and sent a
  * `progressToken` is sent `notifications/progress` while it waits (where the run stands), so a
  * client that resets its timeout on progress keeps the call; any other is sent the one JSON answer.
  */
@@ -119,7 +122,7 @@ export async function mcpCall(request: Request, query: URLSearchParams, mcp: Non
       let step = 0
       const tick = (said: string) => {
         if (gone) throw new CallerGone()
-        if (progress === null) return
+        if (progress === null || !said) return
         step += 1
         send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: progress, progress: step, message: said } })
       }
@@ -253,8 +256,10 @@ export function cliDoor(options: CliDoorOptions): Before {
       const every = options.everyMs ?? 500
       const encoder = new TextEncoder()
       let stop = false
-      /* Someone follows it: its end is told to them, not as a notice too. Released when the follower goes. */
-      const release = q.watch(id)
+      /* Who follows it: its result, once it was handed to them, is not told as a notice too when they are who asked. A follower that went away before it was handed nothing. */
+      const session = whoOf({ session: url.searchParams.get('session') }).session
+      const place = request.headers.get(PLACE_HEADER)
+      const by: Reader = { token: place, shell: session, unnamed: !place && !session }
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           const line = (value: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`))
@@ -277,12 +282,12 @@ export function cliDoor(options: CliDoorOptions): Before {
               }
               if (ended(run.state)) {
                 line({ end: view })
+                if (!stop) q.read(id, by)
                 break
               }
               await new Promise((done) => setTimeout(done, every))
             }
           } finally {
-            release()
             try {
               controller.close()
             } catch {
@@ -292,7 +297,6 @@ export function cliDoor(options: CliDoorOptions): Before {
         },
         cancel() {
           stop = true
-          release()
         },
       })
       return new Response(stream, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } })

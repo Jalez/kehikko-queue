@@ -161,7 +161,7 @@ The command gets no input (a pre-push hook's list of refs on stdin is not passed
   `preflight` (a quick check run first), `checks: false` (skip the built-in ones); answers an id and a
   key at once, any "Would fail" lines, and the `kehikot-queue wait <id>` line to run as a background
   command. The session and epic come from the conversation's place (`?kehikot-place=` on the door's URL).
-- `queue_status` — the queue, or one run.
+- `queue_status` — the queue, or one run. With `seen`, marks finished runs of yours as read.
 - `queue_wait` — waits up to `timeout_seconds` (240, at most 1800) and answers passed or failed, the
   exit code, the times and the end of the output (more of it for a failure). With a `progressToken`
   and a client that takes server-sent events, it sends progress (where the run stands) every 15 s.
@@ -171,14 +171,18 @@ that asked, in one line: "Run "unit" failed (exit 1) after 2 min — in /work/x.
 when the session is idle and the person lets messages wake sessions, so an agent can end its turn after
 queueing and still hear the result. Only then:
 
-- A run something waits on when it ends (a `queue_wait`, a CLI following it) is never reported.
-- Any other run's report is held for a minute. Reading the result in that time (`queue_wait`,
+- A report is held for a minute. The asking session reading the result in that time (`queue_wait`,
   `queue_status` with its id, `kehikot-queue wait`) takes it back, so a sub-agent that reads its own run
-  puts nothing in its parent's conversation (they share one session).
-- A report goes once, as soon as it is due; every report for the same session due then is one message.
-- A run that ended more than five minutes before it could be told (Queue restarted, Kehikot was away)
-  is not told by itself: such runs are one line, "3 runs finished while you were away: 1 failed,
-  2 passed — queue_status". After half an hour they are dropped.
+  puts nothing in its parent's conversation (they share one session). A wait that timed out, or whose
+  caller went away before the result, read nothing.
+- A result read in the run's log is said with `queue_status` and `seen: [ids]`; that takes it back too.
+- Only the session that asked can read its report away. Another session looking at the run changes nothing.
+- A report that was sent waits at Kehikot while the session works. Reading its result, or another run ending,
+  takes it back (`messages.withdraw`, protocol 2.194.0), and what is still unread goes in one new line: "3 runs
+  finished: 1 failed ("unit" r1); 2 passed (…)". So a session that stops working is told once, and only of
+  what it has not read. A Kehikot older than that keeps each report it was sent.
+- A run that ended more than half an hour before it could be told at all (Queue restarted, Kehikot was away)
+  is dropped.
 - `queue_cancel` — any run. Your own needs nothing more: those of this conversation's place, those a shell of this agent session asked for (the host says which session the place is; no argument can name one), or with the key. Anyone else's (another session's, a hook's, the person's) needs a `reason`, and is refused without one; the run keeps who cancelled it (session and place, as the host names them) and why, and the session that asked reads "Cancelled by session … in …: <reason>" in `queue_wait`, `queue_status` and its report. One rule for every caller (issue #60). `kehikot-queue cancel [--reason TEXT] ID` is the shell's side, under the same rule. Stopping a shell command that waits on a run cancels the run too; `--session` ties a shell run to the conversation.
 
 `queue_run` and the CLI take `expect: 'fail'` (`--expect fail`) for a run meant to fail, a red test

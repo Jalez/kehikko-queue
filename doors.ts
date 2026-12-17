@@ -28,7 +28,7 @@ import { cpuPoint, makeStream, publishNow, pushWith, RUNS_TOPIC, runsChanged, wa
 import { logFile } from './queue/runner.ts'
 import { cliToken, logsDir, queueDir } from './queue/machine.ts'
 import { askedSaid, placeSaid } from './queue/who.ts'
-import { ended, Queue, RUN_KINDS, type Asker, type Run, type RunView } from './queue/queue.ts'
+import { ended, Queue, RUN_KINDS, type Asker, type Reader, type Run, type RunView } from './queue/queue.ts'
 import { minutes, type Move } from './queue/schedule.ts'
 import { SAMPLER, SETTINGS, busyNow, capacityOf, cores, leasesOf, migrateValues, valuesOf, writeValue } from './queue/settings.ts'
 import { busySaid, idleLimitSaid } from './queue/busy.ts'
@@ -40,7 +40,7 @@ import { overSaid } from './queue/overtime.ts'
 import { refusalFor } from './bin/waiting.ts'
 import { checkFolder, preflightRefusal, wouldFail } from './queue/preflight.ts'
 import { servicesFor } from './queue/service.ts'
-import { Reports, type Told } from './queue/reports.ts'
+import { Reports, type Sent, type TakenBack } from './queue/reports.ts'
 
 /**
  * Every door but the page, as one function (`answer`), plus the queue they all share. The CLI's own
@@ -99,7 +99,7 @@ export function queue(): Queue {
     },
     ...toldOf(() => held),
     tickMs: 5000,
-    ended: (run, watched) => reports.ended(run, watched),
+    ended: (run) => reports.ended(run),
     read: (id) => reports.read(id),
     /* An app restart the host asked to have held (protocol 2.110.0): its turn, or its cancel, told to the host. */
     release: async (token, go) => {
@@ -159,19 +159,31 @@ export function noticeFor(run: Pick<Run, 'id' | 'label' | 'state' | 'exit' | 'wh
   return `${head}${why.length > room ? `${why.slice(0, Math.max(0, room - 1))}…` : why}${tail}`
 }
 
-/** Send one report to the session with this place token (`messages.notify`). Never throws. */
-export async function notify(token: string, body: string, ask: typeof askHost = askHost): Promise<Told> {
+/** Send one report to the session with this place token (`messages.notify`), once per key. Never throws. */
+export async function notify(token: string, body: string, key?: string, ask: typeof askHost = askHost): Promise<Sent> {
   try {
-    const said = await ask('messages.notify', { token, body, kind: 'report' }, { module: ID })
-    if (said.ok) return said.data.outcome === 'sent' ? 'told' : 'refused'
-    return said.declined === 'host-too-old' ? 'gone' : 'refused'
+    const said = await ask('messages.notify', { token, body, kind: 'report', ...(key ? { key } : {}) }, { module: ID })
+    if (said.ok) return said.data.outcome === 'sent' ? { told: 'told', id: said.data.id ?? null } : { told: 'refused', id: null }
+    return { told: said.declined === 'host-too-old' ? 'gone' : 'refused', id: null }
   } catch {
-    return 'refused'
+    return { told: 'refused', id: null }
+  }
+}
+
+/** Take back a report the session was not handed yet (`messages.withdraw`, protocol 2.194.0). Never throws. */
+export async function takeBack(token: string, id: number, ask: typeof askHost = askHost): Promise<TakenBack> {
+  try {
+    const said = await ask('messages.withdraw', { token, ids: [id] }, { module: ID })
+    if (said.ok) return said.data.withdrawn.includes(id) ? 'taken' : 'handed'
+    /* A host that answers but cannot (older, or it holds no such session any more): the report stands. */
+    return said.declined || said.reason === 'unknown-method' ? 'handed' : 'away'
+  } catch {
+    return 'away'
   }
 }
 
 /** The reports of this process: held for a while, taken back when read, gathered per session (`queue/reports.ts`). */
-export const reports = new Reports({ send: (token, body) => notify(token, body), file: join(DIR, 'reports.json') }, noticeFor)
+export const reports = new Reports({ send: (token, body, key) => notify(token, body, key), takeBack: (token, id) => takeBack(token, id), file: join(DIR, 'reports.json') }, noticeFor)
 
 /** The page's streams: the queue, and one run's output (`live.ts`). In `vite.config.ts` and `serve.ts` both. */
 export const stream = makeStream(
@@ -242,6 +254,9 @@ const PLACE_ARGS = {
   epic: { type: 'string', description: 'The epic, as its slug. Optional when this conversation has a place.' },
 }
 
+/** The most runs one `queue_status` marks as read. */
+const SEEN_MOST = 50
+
 export function tools() {
   return [
     {
@@ -290,8 +305,16 @@ export function tools() {
       name: 'queue_status',
       description:
         'What is in this computer\'s queue of heavy work (tests, builds, other commands): every run waiting (its place in line, and what each waits for), running, '
-        + 'and recently finished, with who asked (the agent session) and the epic each came from; and the leased dev servers. With id, one run or lease.',
-      inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'One run\'s id, from queue_run.' } } },
+        + 'and recently finished, with who asked (the agent session) and the epic each came from; and the leased dev servers. With id, one run or lease. '
+        + 'With seen, the finished runs of yours whose results you already read in their logs: no notice of them comes.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'One run\'s id, from queue_run.' },
+          seen: { type: 'array', items: { type: 'string' }, maxItems: SEEN_MOST, description: 'Ids of finished runs you asked for and read yourself, in their logs say. Only marks them as read.' },
+          key: { type: 'string', description: 'The key queue_run answered, when this conversation has no place: it says the run is yours.' },
+        },
+      },
       annotations: { readOnlyHint: true },
     },
     {
@@ -422,8 +445,32 @@ export async function waitTelling(q: Queue, id: string, ms: number, tick?: (said
 export function waitSaid(id: string, placed: boolean): string[] {
   return [
     `Wait: ${waitLine(id)} as a background shell command (Claude Code: run_in_background), which exits with the run's exit code; or queue_wait with id ${id} (30 min a call).`,
-    placed ? 'Unread a minute after it ends, Kehikot types a one-line notice of it here, so you may end your turn. Read it yourself and no notice comes.' : '',
+    placed ? 'Unread a minute after it ends, Kehikot types a one-line notice of it here, so you may end your turn. Read it yourself and no notice comes (read in its log: queue_status with seen).' : '',
   ].filter(Boolean)
+}
+
+/** Who calls a tool, as a reader of results: the run's key, its place token, and the conversation the host says that token is. */
+async function readerOf(args: Record<string, unknown>, query: URLSearchParams): Promise<Reader> {
+  const place = await resolveDoorPlace(query, ASK.options).catch(() => null)
+  return { key: typeof args.key === 'string' ? args.key : null, token: query.get('kehikot-place'), conversation: place?.conversation ?? null }
+}
+
+/**
+ * `queue_status` with `seen`: the results this session read somewhere else, such as a run's log (Jalez/kehikko#1066). No
+ * notice of them comes. Only the session that asked for a run can say so; a run still going has no result yet.
+ */
+async function seenSaid(q: Queue, ids: string[], args: Record<string, unknown>, query: URLSearchParams): Promise<string> {
+  const by = await readerOf(args, query)
+  const seen: string[] = []
+  const not: string[] = []
+  for (const id of [...new Set(ids)].slice(0, SEEN_MOST)) {
+    const run = q.get(id)
+    if (!run) not.push(`${id}: no such run`)
+    else if (!ended(run.state)) not.push(`${id}: ${run.state}, no result yet`)
+    else if (!q.read(id, by)) not.push(`${id}: another session asked for it, and is still told`)
+    else seen.push(`${id} ${run.state}`)
+  }
+  return [seen.length ? `Marked as read, no notice of them comes: ${seen.join(', ')}.` : '', not.length ? `Not marked: ${not.join('; ')}.` : ''].filter(Boolean).join('\n')
 }
 
 async function call(name: string, args: Record<string, unknown>, query: URLSearchParams, q: Queue, tick?: (said: string) => void): Promise<string> {
@@ -431,6 +478,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
   const token = query.get('kehikot-place')
 
   if (name === 'queue_status') {
+    if (Array.isArray(args.seen) && args.seen.length) return seenSaid(q, args.seen.filter((one): one is string => typeof one === 'string').map((one) => one.slice(0, 64)), args, query)
     if (id) {
       const lease = leases().get(id)
       if (lease) {
@@ -439,7 +487,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
       }
       const run = q.get(id)
       if (!run) throw new Error(`There is no run ${id}. queue_status without id lists them.`)
-      if (ended(run.state)) q.read(id)
+      if (ended(run.state)) q.read(id, await readerOf(args, query))
       return runSaid(q.view(run))
     }
     const all = q.list()
@@ -465,15 +513,15 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const seconds = args.timeout_seconds === undefined ? 240 : Number(args.timeout_seconds)
     if (!Number.isFinite(seconds) || seconds < 0) throw new Error('timeout_seconds is a number of seconds.')
     if (!q.get(id)) throw new Error(`There is no run ${id}.`)
-    /* Someone is waiting on it: its end is told here, not as a notice too. */
-    const release = q.watch(id)
-    try {
-      const run = await waitTelling(q, id, Math.min(seconds, 1800) * 1000, tick)
-      if (!run) throw new Error(`There is no run ${id}.`)
-      return resultSaid(q, run)
-    } finally {
-      release()
+    const run = await waitTelling(q, id, Math.min(seconds, 1800) * 1000, tick)
+    if (!run) throw new Error(`There is no run ${id}.`)
+    /* Told here, so not as a notice too: only a result, never a wait that timed out, and only to a caller still there. */
+    if (ended(run.state)) {
+      const by = await readerOf(args, query)
+      tick?.('')
+      q.read(id, by)
     }
+    return resultSaid(q, run)
   }
 
   if (name === 'queue_cancel' && id && leases().get(id)) {

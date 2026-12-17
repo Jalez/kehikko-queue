@@ -112,14 +112,14 @@ describe('--detach: queued, and the command returns at once (a shell tool that c
       return { ok: true, data: { outcome: 'sent', id: 1, why: '' } }
     }) as never
     let capacity = most
-    const reports = new Reports({ send: (to, body) => notify(to, body, fake), windowMs: 0 }, noticeFor)
+    const reports = new Reports({ send: (to, body, key) => notify(to, body, key, fake), windowMs: 0 }, noticeFor)
     const q = new Queue({
       dir: join(queueDir, 'state'),
       capacity: () => ({ most: capacity, idleAbove: 30, waitMs: 600_000 }),
       busy: () => ({ load: 0, idle: null, pressure: null }),
-      ended: (run, watched) => {
+      ended: (run) => {
         ended.push(run)
-        reports.ended(run, watched)
+        reports.ended(run)
       },
       read: (id) => reports.read(id),
     })
