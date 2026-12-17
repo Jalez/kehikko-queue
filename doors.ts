@@ -93,6 +93,7 @@ export function queue(): Queue {
     dir: DIR,
     capacity: () => capacityOf(valuesOf(DIR), cores()),
     busy: busyNow,
+    settling: () => SAMPLER.settling(),
     publish: (project, runs) => {
       publish(project, runs)
     },
@@ -446,6 +447,9 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const running = all.filter((run) => run.state === 'running')
     const finished = all.filter((run) => ended(run.state)).slice(0, 15)
     const cap = capacityOf(valuesOf(DIR), cores())
+    /* After a quiet while the first look has nothing to measure from: the second it takes is waited for. */
+    busyNow()
+    while (SAMPLER.settling() > 0) await new Promise((done) => setTimeout(done, SAMPLER.settling()))
     const head = `This computer: ${cores()} cores, ${busySaid(busyNow())}. At most ${cap.most} at once (${limitsSaid(cap.perKind)}). ${idleLimitSaid(cap.idleAbove)} (${coresNeededSaid()}); nothing new starts at critical memory pressure (half as many at once while it is high). A run that has waited ${minutes(cap.waitMs)} starts anyway.`
     const part = (title: string, runs: RunView[]) => `${title} (${runs.length}):${runs.length ? `\n${runs.map(runSaid).join('\n')}` : ' none.'}`
     const leased = leases().list().filter((one) => one.state === 'running')
@@ -698,6 +702,8 @@ export function queuePushes(q: () => Queue = queue) {
       const level = runs()
       if (level) publishNow(level)
       const whole = FEED.read(part(), null)
+      /* Nothing looked at the CPU while the queue was empty: the look the chart's first point is measured from. */
+      if (SAMPLER.stale()) SAMPLER.now()
       pushed = whole.token
       return { feed: whole, points: SAMPLER.points() }
     },
