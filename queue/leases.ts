@@ -115,7 +115,7 @@ export async function portFree(port: number): Promise<boolean> {
 
 /** The command with `{port}` put in, for a server that takes its port as an argument. */
 /** 2.170.0: what a lease's command is told of its ports: `PORT` the first, `PORTS` all, `PORT_1` … `PORT_<n>`. */
-export function portsEnv(ports: readonly number[]): Record<string, string> {
+function portsEnv(ports: readonly number[]): Record<string, string> {
   const env: Record<string, string> = { PORT: String(ports[0]), PORTS: ports.join(' ') }
   ports.forEach((port, at) => (env[`PORT_${at + 1}`] = String(port)))
   return env

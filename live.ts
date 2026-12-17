@@ -116,8 +116,6 @@ function stopSampling(): void {
   if (sampler) clearInterval(sampler)
   sampler = null
 }
-/** Whether the page's sampler runs (tests). */
-export const sampling = (): boolean => sampler !== null
 
 /** How often the server looks at a followed running run's log size: the fallback when its watch is silent. */
 export const STAT_MS = 750
@@ -130,15 +128,6 @@ interface Following {
 
 /** The runs whose output a page follows: each one's watch, its size look, and the size last seen. */
 const followed = new Map<string, Following>()
-
-/* Test seam: a file watch that is never told, as under Bun (see `watchLog`). */
-let watchesTold = true
-export function useWatches(told: boolean): void {
-  watchesTold = told
-}
-
-/** How many size looks are scheduled (tests). */
-export const statTimers = (): number => [...followed.values()].filter((one) => one.timer !== null).length
 
 /** Stop following `id`: its watcher closed, its look stopped, its name forgotten. */
 function unfollow(id: string): void {
@@ -155,7 +144,7 @@ function unfollow(id: string): void {
  * writes (so it outlives this module): `look` below covers that.
  */
 function watchLog(id: string, one: Following, file: string | null): void {
-  if (one.watcher || !watchesTold || !file || !existsSync(file)) return
+  if (one.watcher || !file || !existsSync(file)) return
   try {
     const made = watch(file, () => {
       if (watching(outputTopic(id)) === 0) return unfollow(id)
@@ -187,22 +176,6 @@ function look(id: string, sizeOf: (id: string) => number | null): void {
   one.size = size
   one.timer = setTimeout(() => look(id, sizeOf), STAT_MS)
   one.timer.unref?.()
-}
-
-/** Stop every watcher and timer (tests, and a server that stops). */
-export function stopWatching(): void {
-  stopSampling()
-  for (const id of [...followed.keys()]) unfollow(id)
-  for (const timer of pending.values()) clearTimeout(timer)
-  pending.clear()
-}
-
-/** Forget what is waiting to be said and when (tests). */
-export function forgetSaid(): void {
-  for (const timer of pending.values()) clearTimeout(timer)
-  pending.clear()
-  lastSaid.clear()
-  waitingWas = ''
 }
 
 /**

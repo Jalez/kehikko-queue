@@ -134,11 +134,6 @@ export function heard(event: Pushed, on: Following, reread: () => Promise<Overvi
   if (event.point) on.point(event.point)
 }
 
-/** Forget what is held (tests). */
-export function forgetHeld(): void {
-  held = nothingHeld()
-}
-
 export const api: Api = {
   runs: () => lookAt(async (since) => answered(await ask<Got & Answer<RunView, Machine, LeaseView[]>>('./api/runs', { query: { since } }))),
   async output(id, from) {

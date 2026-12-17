@@ -72,7 +72,7 @@ export const DIR = queueDir()
  * How a queue tells the page (`live.ts`): every change of a run, and, after each look at the machine,
  * what the waiting runs say when it has moved. The page is told, never left to ask.
  */
-export const toldOf = (get: () => Queue | null) => ({
+const toldOf = (get: () => Queue | null) => ({
   changed: runsChanged,
   ticked: () => {
     /* Only what the WAITING runs say: a run that is not waiting has none, and counting it would
@@ -190,11 +190,6 @@ export const stream = makeStream(
   (id) => (queue().get(id) ? logFile(logsDir(DIR), id) : null),
   (id) => (queue().get(id)?.state === 'running' ? queue().output(id, 0, 0).size : null),
 )
-/** For tests: use this queue. The one it replaces is stopped, so two queues never share the folder. */
-export function useQueue(one: Queue | null): void {
-  if (held && held !== one) held.stop()
-  held = one
-}
 
 export const CLI_TOKEN = (): string => cliToken(DIR)
 
@@ -442,7 +437,7 @@ export async function waitTelling(q: Queue, id: string, ms: number, tick?: (said
  * run, so in as few words as say it all: the wait line as a background command and what it exits with, queue_wait
  * and its limit, and (placed) the notice and how to have none.
  */
-export function waitSaid(id: string, placed: boolean): string[] {
+function waitSaid(id: string, placed: boolean): string[] {
   return [
     `Wait: ${waitLine(id)} as a background shell command (Claude Code: run_in_background), which exits with the run's exit code; or queue_wait with id ${id} (30 min a call).`,
     placed ? 'Unread a minute after it ends, Kehikot types a one-line notice of it here, so you may end your turn. Read it yourself and no notice comes (read in its log: queue_status with seen).' : '',

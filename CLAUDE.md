@@ -5,6 +5,13 @@ Kehikot host frames in a container. The whole guide is
 [Building a module](https://github.com/Jalez/kehikko-protocol/blob/main/docs/building-a-module.md);
 what follows is how THIS repository is built, and the rules a change here keeps.
 
+## Behaviour is tested end to end
+
+- What the module does is tested by end-to-end scenarios against the real module. There are no unit or
+  integration tests: new behaviour comes with its scenario.
+- There is no `test/` folder: CI runs the typecheck, the checks (`check:rows`, the shared module-ci's
+  health, door and serving checks), the build and the visual shots.
+
 ## Where things are
 
 | | |
@@ -20,7 +27,7 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 | `doors.ts` | `/healthz`, `/mcp` (queue_run/status/wait/cancel), the page's `/api/*`, the settings door. |
 | `queue/origin.ts`, `queue/origin-find.ts` | Where a run came from (kept on the run, no environment) and what the jump-into button does with it (`view.goto`, with `project` and `show` since protocol 2.28.0; `declares.navigates`). |
 | `store.ts` | The only write into a project: run results, `.kehikot/queue/runs.json`. |
-| `bin/kehikot-queue(.ts)`, `hooks/pre-push` | The CLI for shells and hooks; the hook snippet. While Queue is away, what it runs here takes a slot of `bin/local-slots.ts` first (a file-lock semaphore in the queue folder, sized by Queue's own rule, taken in ticket order, woken by `fs.watch`, never a timer). What a run finds (#793): `bin/tool-env.ts` gives it the person's login-shell environment (` -l -c 'env -0'`, kept per process, read again when a shell startup file's time changed), runs it through `mise exec --` where the repository pins its tools, and names a missing tool and the PATH on a failure; Queue's server and the CLI's own runs alike. Tests keep it off (`KEHIKOT_QUEUE_LOGIN_ENV=off`). |
+| `bin/kehikot-queue(.ts)`, `hooks/pre-push` | The CLI for shells and hooks; the hook snippet. While Queue is away, what it runs here takes a slot of `bin/local-slots.ts` first (a file-lock semaphore in the queue folder, sized by Queue's own rule, taken in ticket order, woken by `fs.watch`, never a timer). What a run finds (#793): `bin/tool-env.ts` gives it the person's login-shell environment (` -l -c 'env -0'`, kept per process, read again when a shell startup file's time changed), runs it through `mise exec --` where the repository pins its tools, and names a missing tool and the PATH on a failure; Queue's server and the CLI's own runs alike. `KEHIKOT_QUEUE_LOGIN_ENV=off` keeps it off. |
 | `src/app.tsx`, `src/inbox.ts`, `src/header.ts` | The page, the Inbox items, the header switch. |
 | `src/space-runs.ts`, `src/components/space-runs.tsx` | Space runs (protocol 2.161.0; every project, 2.168.0): the runs spaces started in EVERY project the host knows (machine-wide, as the row's other charts), each labelled with its project, at work and waiting, read from the host (`spaces.runs { everywhere: true }`, `spaces:read`) once and then ONLY on `CONTENT_SPACES_EVERYWHERE` (or an older host's `CONTENT_SPACES`) news (`useNews`), never on a clock. Cancel sends `spaces.unqueue` (`spaces:links`) on the person's press only. The host is the one writer; Queue keeps none of it. Every answer is checked against the protocol's schema; an older host's answer draws nothing. The chart of them over time (`SpaceRunsTile`, the third tile of `Glance`'s row; `tileLayout(width, 3)`, `THREE_FROM`; points `spaceRunsKept`/`spaceRunsCarried`) takes a point per read and carries it at the CPU sampler's tick; no limit line, each project's own limit is in its tooltip (`limitsSaid`): no clock, no request of its own. |
 | `src/components/axis.tsx` | The glance charts' axes: the time labels' reserved height (`TIME_AXIS`), the first time anchored at its start and the last at its end (`EdgeTick`), values on one line (`ValueTick`). `visual/shoot.mjs` measures every drawn label inside its chart and clear of the others (`axisLabelsWrong`) at every width, light and dark. |
@@ -28,21 +35,21 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 | `queue/guards.ts`, `bin/guard-plan.ts` | The guards the manifest declares (protocol 2.61.0) from the settings; what `--guard` does with a rewritten command in its project (heavy → queued as its kind, light → at once). |
 | `queue/service.ts` | The `work.queue` service it provides (protocol 2.81.0, `services` in the served manifest): its run line per kind of work, its CLI, `queue_run`, the direct escape and the marks of its own runs. What a consumer says about the queue is built from this alone. |
 | `bin/waiting.ts` | Commands that wait (sleep, watch, until/while loops, reads of the load, watch flags): refused by `queue_run`, the CLI door and the CLI itself with one sentence, and by the `waiting` deny guard in `queue/guards.ts` in the agents' hooks (issue #48). Names programs, never substrings (`watch.test.ts` passes). |
-| `queue/feed.ts`, `live.ts` | The queue as deltas against a token (`Feed`): the queue stream (`/api/runs/events`) CARRIES them — the whole queue and the CPU points as it opens, then each change (`queuePushes` in `doors.ts`) and each new CPU point — so the page never reads on news or on a clock (`heard` in `src/wire/api.ts`; `test/render.test.tsx` fails on a page request or a `setInterval`). `/api/runs?since=` is read only to recover from a delta that cannot be applied; `/api/act` answers an act the same way. Never send the whole list on an event. `test/wire.test.ts` counts the bytes. |
+| `queue/feed.ts`, `live.ts` | The queue as deltas against a token (`Feed`): the queue stream (`/api/runs/events`) CARRIES them — the whole queue and the CPU points as it opens, then each change (`queuePushes` in `doors.ts`) and each new CPU point — so the page never reads on news or on a clock (`heard` in `src/wire/api.ts`; never a page request or a `setInterval` on news). `/api/runs?since=` is read only to recover from a delta that cannot be applied; `/api/act` answers an act the same way. Never send the whole list on an event. |
 | `queue/idle.ts` | A running run whose process tree uses almost no CPU and that writes no output for minutes frees its slot (output on stdout or stderr is activity: a run streaming another machine's work is not idle): stopped with its process group, "Stopped: idle in its slot for N min", its session told (issue #60). Nothing waits on a sleeping run. |
 | `queue/overtime.ts` | A run past its kind's time limit (`TIME_LIMITS_MS`) is flagged (`over` on its view: page, `queue_status`, Inbox) and stopped `OVER_GRACE_MS` later, its session told; a run that works but never ends is not idle, so this frees it. A held app restart found when the host started this module after an app restart (`restartOf`) is dropped (`staleHoldSaid`). The restart barrier itself waits for running runs only `RESTART_WAIT_MS` (`queue/schedule.ts`), then goes; what runs carries on through it (issue #85). |
 | `queue/leases.ts` | Dev-server leases: a free port, the server in its own group, stopped by pid on release, TTL, holder or session gone. |
 | `queue/kinds.ts`, `queue/who.ts` | The kinds, their other words and their per-kind limits (`LIMITED`, `LIMIT_DEFAULTS`); who asked, in a few words. Pure. |
 | `queue/preflight.ts` | Is the folder ready, when a run is asked for: the asker's `preflight`, the mise trust and `node_modules` checks, and the signature of a fast failure. |
 | `queue/expect.ts` | What the asker said a run should come to. |
-| `serve.ts`, `build.ts` | The built page on Bun (ready-built); Vite in a checkout. Both take `isOurs` from `doors.ts`: add a path there, never in one of them (`test/serves.test.ts`). |
+| `serve.ts`, `build.ts` | The built page on Bun (ready-built); Vite in a checkout. Both take `isOurs` from `doors.ts`: add a path there, never in one of them. |
 
 ## The rules
 
 - **Storage.** A project's data lives only under `<project>/.kehikot/<folder>/`,
   built with the protocol's `moduleDir`/`moduleFile` in `store.ts`. No `data/`
   folder, nothing under the home folder, nothing beside the code.
-  `test/storage-boundary.test.ts` and Kehikot's `check:storage` both fail on it.
+  Kehikot's `check:storage` fails on it.
 - **The tree of spaces.** Runs are the whole project's, so once the host has moved
   a project to the tree (`projectOnTree`) they are Root's, `.kehikot/modules/queue/`
   (the protocol's `rootModuleSpace`, in `publish`). The flat `.kehikot/queue/` moves in
@@ -56,7 +63,7 @@ what follows is how THIS repository is built, and the rules a change here keeps.
   (`refuseTicket`).
 - **This module runs commands.** Only what a caller asked, as an argv. The CLI door and `/mcp`
   answer programs only (no `Origin`, no `Sec-Fetch-Site`), the CLI door only with the 0600 token.
-  Never log or write down a run's environment. Never widen these; a test holds each.
+  Never log or write down a run's environment. Never widen these.
 - **Code runs under Node (Vite) and Bun (`serve.ts`).** Use `node:` APIs on the server, never `Bun.*`.
 - **Agents never press what is a person's.** `agents: true` goes only on a
   harmless switch, toggle or jump; never on a run that writes, sends or
@@ -84,14 +91,14 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 ## Working on it
 
 ```
-bun test && bun run typecheck   # before every commit
+bun run typecheck               # before every commit
 bun run check:door              # what the MCP door says about its tools
 bun run check:parts             # how the module follows the parts of an epic
 bun run check:rows              # the header and footer in kehikot.rows.json follow the rule
 bun run stub                    # look at it, framed, without Kehikot
 ```
 
-Write the test first. Starting `./run.sh` or `bun run dev` from a checkout
+New behaviour comes with its end-to-end scenario. Starting `./run.sh` or `bun run dev` from a checkout
 registers that checkout with Kehikot on this computer when nothing else is
 registered under the id; `bun run stub` never does.
 

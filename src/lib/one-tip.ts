@@ -49,12 +49,6 @@ export function hideTip(key?: symbol) {
 /** Whether the last input was a key rather than a pointer: focus shows a tooltip only then. */
 export const fromKeyboard = () => keyboard
 
-/** For tests: nothing shown, the keyboard last. */
-export function resetTips() {
-  hideTip()
-  keyboard = true
-}
-
 function install() {
   if (installed || typeof document === 'undefined') return
   installed = true

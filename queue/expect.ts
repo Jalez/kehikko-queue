@@ -13,6 +13,3 @@ export interface Judged {
   /** 'fail': the asker meant it to fail (a red test first). Absent or null: meant to pass. */
   expect?: Expect | null
 }
-
-/** Whether the run came out the way the asker said it would. Only for a run that passed or failed. */
-export const asExpected = (run: Judged): boolean => (run.expect === 'fail' ? run.state === 'failed' : run.state === 'passed')

@@ -52,11 +52,6 @@ export function startupStamp(env: Env): string {
 
 let kept: { stamp: string; got: LoginEnv } | null = null
 
-/** Forget the kept login environment (tests). */
-export function forgetLoginEnv(): void {
-  kept = null
-}
-
 /** The environment `env -0` printed: NUL-separated `NAME=value` pairs. */
 export function parseEnv(out: string): Record<string, string> {
   const env: Record<string, string> = {}
