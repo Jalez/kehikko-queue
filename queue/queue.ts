@@ -184,8 +184,10 @@ export interface QueueOptions {
    * found on disk has happened, and is dropped (issue #85). Absent: nothing is dropped.
    */
   restarted?: Restarted | null
-  /** How often the queue looks at the machine and its runs, in ms. 0: only when asked (tests). */
+  /** How often the queue looks at the machine and its runs while one waits or runs, in ms. 0: only when asked (tests). */
   tickMs?: number
+  /** How long until `busy` can say how busy the machine is, in ms (the first look after a quiet while): nothing starts before. */
+  settling?(): number
   /**
    * Tell the host a restart it asked to have held may go (`go: true`), or was cancelled (protocol 2.110.0,
    * `restart.release`). Answers null when the host took it, or why not.
@@ -261,6 +263,9 @@ export class Queue {
   readonly #clock: () => number
   readonly #spawner: Spawner
   #timer: ReturnType<typeof setInterval> | null = null
+  /** The one look made as soon as the machine has been read (`settling`). */
+  #soon: ReturnType<typeof setTimeout> | null = null
+  #stopped = false
   /** What each running run's tree used at the last look, for idle slots. Memory only. */
   readonly #watches = new Map<string, Watch>()
   /** Since when each running run was quiet at the last look, so a change of it (what its waiting line says) is news. */
@@ -279,15 +284,42 @@ export class Queue {
     this.#spawner = options.spawner ?? shellSpawner
     ensureDirs(options.dir)
     this.#load()
-    if (options.tickMs) {
-      this.#timer = setInterval(() => this.tick(), options.tickMs)
-      this.#timer.unref?.()
-    }
+    this.#follow()
   }
 
   stop(): void {
-    if (this.#timer) clearInterval(this.#timer)
-    this.#timer = null
+    this.#stopped = true
+    if (this.#soon) clearTimeout(this.#soon)
+    this.#soon = null
+    this.#follow()
+  }
+
+  /** Whether the queue is looking at its runs on a clock now. */
+  get ticking(): boolean {
+    return this.#timer !== null
+  }
+
+  /** The clock runs while a run waits or runs, and never with none: there is then nothing to start and nothing to end. */
+  #follow(): void {
+    const wanted = !!this.options.tickMs && !this.#stopped && this.#waiting().length + this.#running().length > 0
+    if (wanted && !this.#timer) {
+      this.#timer = setInterval(() => this.tick(), this.options.tickMs)
+      this.#timer.unref?.()
+    } else if (!wanted && this.#timer) {
+      clearInterval(this.#timer)
+      this.#timer = null
+    }
+  }
+
+  /** Look again once the machine has been read. False when it has been: decide now. */
+  #settles(): boolean {
+    const wait = this.#stopped ? 0 : (this.options.settling?.() ?? 0)
+    if (wait <= 0) return false
+    this.#soon ??= setTimeout(() => {
+      this.#soon = null
+      this.tick()
+    }, wait)
+    return true
   }
 
   /* ---- what is kept ---- */
@@ -617,7 +649,7 @@ export class Queue {
     this.#lookAtIdle()
     this.#lookAtOvertime()
     const busy = this.options.busy()
-    for (;;) {
+    while (!(this.#waiting().length && this.#settles())) {
       const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
       if (decision.start === null) break
       this.#start(this.#runs.get(decision.start)!, decision.overdue)
@@ -806,6 +838,7 @@ export class Queue {
     /* A run that ended may push the oldest past what is kept (`KEPT_FINISHED`, `LOG_DAYS`): pruned now, not
        only when the queue starts again, so a queue that runs for weeks keeps no more than a fresh one. */
     if (ended(run.state)) this.#prune()
+    this.#follow()
     this.#save()
     if (this.options.publish && run.project) this.options.publish(run.project, this.resultsFor(run.project))
     for (const waiter of [...this.#waiters]) waiter()

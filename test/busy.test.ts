@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { busySaid, coresBusy, freeCores, heldBy, kept, measure, pressureOf, warnMost, type Busy, type Point } from '../queue/busy.ts'
-import { BUSY_FRESH_MS, coreTimes, KEPT_MS, MemoryPressure, PRESSURE_MS, Sampler } from '../queue/sample.ts'
+import { BUSY_FRESH_MS, coreTimes, KEPT_MS, MemoryPressure, PRESSURE_MS, Sampler, STALE_MS } from '../queue/sample.ts'
 import { CORES_NEEDED, coresFor, coresNeededSaid } from '../queue/kinds.ts'
 
 /**
@@ -105,6 +105,29 @@ describe('the one sampler', () => {
     sampler.now()
     expect(heard.length).toBe(1)
     expect(sampler.points()).toEqual(heard)
+  })
+  test('after a quiet while it measures from a new look, not over the time nobody looked', () => {
+    let now = 0
+    let times = [{ idle: 0, total: 0 }]
+    const sampler = new Sampler(() => times, pressure, () => 1, () => now)
+    expect([sampler.stale(), sampler.settling()]).toEqual([true, 0])
+    sampler.now()
+    expect([sampler.stale(), sampler.settling()]).toEqual([false, BUSY_FRESH_MS])
+    now = 5_000
+    times = [{ idle: 100, total: 1000 }]
+    expect(sampler.now().idle).toBe(10)
+    expect(sampler.settling()).toBe(0)
+    /* An idle hour nobody looked at, then a busy second: the second is what counts. */
+    now += STALE_MS + 3_600_000
+    times = [{ idle: 900_000, total: 901_000 }]
+    expect(sampler.stale()).toBe(true)
+    expect(sampler.now().idle).toBeNull()
+    expect(sampler.settling()).toBe(BUSY_FRESH_MS)
+    now += BUSY_FRESH_MS
+    times = [{ idle: 900_000, total: 902_000 }]
+    expect(sampler.settling()).toBe(0)
+    expect(sampler.now().idle).toBe(0)
+    expect(sampler.points().map((one) => one.span)).toEqual([BUSY_FRESH_MS])
   })
   test('points are kept for KEPT_MS, in memory', () => {
     let now = 0

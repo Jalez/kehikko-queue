@@ -52,6 +52,62 @@ const ask = (argv: string[], over: Partial<Ask> = {}): Ask => ({
   ...over,
 })
 
+describe('the clock', () => {
+  const ticking = (over: { dir?: string; settling?: () => number; idle?: () => number | null } = {}) => {
+    const q = new Queue({
+      dir: over.dir ?? scratch(),
+      capacity: () => ({ most: 2, idleAbove: 30, waitMs: 10 * 60_000 }),
+      busy: () => ({ load: 0, idle: over.idle?.() ?? null, pressure: null, cores: Array.from({ length: 12 }, () => 0) }),
+      tickMs: 20,
+      ...(over.settling ? { settling: over.settling } : {}),
+    })
+    queues.push(q)
+    return q
+  }
+
+  test('runs while a run does, also one picked up after a restart, and stops with the last', async () => {
+    const dir = scratch()
+    const q = ticking({ dir })
+    expect(q.ticking).toBe(false)
+    const run = q.enqueue(ask(['sleep', '1']))
+    expect(q.ticking).toBe(true)
+    /* A second queue over the same folder is this one after a restart: only its clock can see the run end. */
+    const after = ticking({ dir })
+    expect(after.ticking).toBe(true)
+    expect((await after.wait(run.id, 10_000))?.state).toBe('passed')
+    await q.wait(run.id, 10_000)
+    expect([q.ticking, after.ticking]).toEqual([false, false])
+  })
+
+  test('runs while one waits, and never again once the queue is stopped', () => {
+    const q = ticking({ idle: () => 0 })
+    const run = q.enqueue(ask(['true']))
+    expect(run.state).toBe('queued')
+    expect(q.ticking).toBe(true)
+    q.stop()
+    q.cancel(run.id, { person: true })
+    q.enqueue(ask(['true']))
+    expect(q.ticking).toBe(false)
+  })
+
+  test('the first run after a quiet while starts when the machine has been read, not on a guess', async () => {
+    let readAt = Date.now() + 200
+    let idle: number | null = null
+    const q = ticking({ settling: () => Math.max(0, readAt - Date.now()), idle: () => (Date.now() < readAt ? null : idle) })
+    idle = 100
+    const run = q.enqueue(ask(['true']))
+    expect(run.state).toBe('queued')
+    expect((await q.wait(run.id, 5_000))?.state).toBe('passed')
+    expect(q.get(run.id)!.startedAt!).toBeGreaterThanOrEqual(readAt)
+    /* And a machine that turns out busy holds it. */
+    readAt = Date.now() + 100
+    idle = 0
+    const held = q.enqueue(ask(['true']))
+    await new Promise((done) => setTimeout(done, 250))
+    expect(q.get(held.id)!.state).toBe('queued')
+  })
+})
+
 describe('a run through the queue', () => {
   test('passes its exit code through unchanged, and keeps its output', async () => {
     const q = queue()

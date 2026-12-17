@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 
 import { watching } from 'kehikot-module-protocol/serve'
 
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { DIR, mcp, stream, toldOf, useQueue } from '../doors.ts'
 import { Queue } from '../queue/queue.ts'
-import { NEWS, OUTPUT_EVENTS, RUNS_EVENTS, RUNS_TOPIC, cpuPoint, forgetSaid, sampling, statTimers, stopWatching, useWatches, waitingMoved } from '../live.ts'
+import { NEWS, OUTPUT_EVENTS, RUNS_EVENTS, RUNS_TOPIC, SAMPLE_MS, cpuPoint, forgetSaid, sampling, statTimers, stopWatching, useWatches, waitingMoved } from '../live.ts'
 
 /**
  * The server's side of "the page never polls": the streams, called as the doors call them, with an
@@ -82,6 +82,25 @@ describe('the queue stream', () => {
     page.close()
     expect(watching(RUNS_TOPIC)).toBe(0)
   })
+
+  test('the CPU chart fills while a page is open, with the queue empty and its clock stopped', async () => {
+    const empty = new Queue({ dir: mkdtempSync(join(tmpdir(), 'queue-empty-')), capacity: () => ({ most: 4, idleAbove: 30, waitMs: 600_000 }), busy: () => ({ load: 0, idle: null, pressure: null }), tickMs: 50 })
+    useQueue(empty)
+    try {
+      expect(empty.ticking).toBe(false)
+      const page = open(RUNS_EVENTS)
+      await settle(2 * SAMPLE_MS + 500)
+      const points = page.heard.filter((one): one is { point: { idle: number } } => typeof one === 'object' && one !== null && 'point' in one)
+      expect(points.length).toBe(2)
+      for (const { point } of points) expect(point.idle).toBeNumber()
+      expect(empty.ticking).toBe(false)
+      page.close()
+    } finally {
+      empty.stop()
+      rmSync(empty.options.dir, { recursive: true, force: true })
+      useQueue(held)
+    }
+  }, 10_000)
 
   test('nothing changing says nothing about the queue: no news on a clock', async () => {
     const page = open(RUNS_EVENTS)

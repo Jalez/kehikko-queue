@@ -11,7 +11,8 @@ export { KEPT_MS, SAMPLE_MS }
  *
  * CPU: `os.cpus()` gives each core's times since boot (no process is spawned); `measure` turns two looks
  * into each core's busy share and the whole computer's idle share over the time between them. A look is
- * made when somebody asks (`now`): the queue's own look at the machine (every 5 s, for its decision) and,
+ * made when somebody asks (`now`): the queue's own look at the machine (every 5 s, for its decision, while a run
+ * waits or runs: an empty queue looks at nothing) and,
  * only while a page shows the chart, the page's sampler (`SAMPLE_MS`, `doors.ts`). Asked again within
  * `BUSY_FRESH_MS`, it answers the same look, so every sentence of one moment says the same. Each look is
  * one point of the chart, kept in memory for `KEPT_MS` and handed to whoever listens (the page's stream).
@@ -22,6 +23,8 @@ export { KEPT_MS, SAMPLE_MS }
 
 /** How long one look is answered again; also the shortest window a look measures over. */
 export const BUSY_FRESH_MS = 1_000
+/** A look older than this is not measured from: the average since then says nothing about now (the queue was empty, or the computer slept). */
+export const STALE_MS = 15_000
 /** How often memory pressure is read again, at most. */
 export const PRESSURE_MS = 5_000
 
@@ -69,6 +72,8 @@ export class MemoryPressure {
 export class Sampler {
   #times: { at: number; times: CoreTimes[] } | null = null
   #last: { at: number; busy: Busy } | null = null
+  /** When the look the next one is measured from was made, while nothing is measured yet. */
+  #since: number | null = null
   readonly #points: Point[] = []
   readonly #listeners = new Set<(point: Point) => void>()
 
@@ -84,7 +89,8 @@ export class Sampler {
     const at = this.clock()
     if (this.#last && at - this.#last.at < BUSY_FRESH_MS) return { ...this.#last.busy }
     const times = this.read()
-    const before = this.#times
+    const before = this.stale() ? null : this.#times
+    this.#since = before ? null : at
     this.#times = { at, times }
     const measured = before ? measure(before.times, times) : null
     const busy: Busy = { load: this.load(), idle: measured?.idle ?? null, pressure: this.memory.level(), ...(measured ? { cores: measured.cores } : {}) }
@@ -96,6 +102,16 @@ export class Sampler {
       for (const listener of this.#listeners) listener(point)
     }
     return { ...busy }
+  }
+
+  /** Whether there is no look to measure from: none yet, or one over `STALE_MS` old. */
+  stale(): boolean {
+    return !this.#times || this.clock() - this.#times.at > STALE_MS
+  }
+
+  /** How long until a look can say how busy the machine is, in ms; 0 when the last one could, or none was made. */
+  settling(): number {
+    return this.#since === null ? 0 : Math.max(0, this.#since + BUSY_FRESH_MS - this.clock())
   }
 
   /** The points of the last `KEPT_MS`, oldest first. */
