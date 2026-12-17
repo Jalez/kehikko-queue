@@ -26,6 +26,7 @@ import type { LeaseView } from '../queue/leases.ts'
 import { askedSaid, whoAsked } from '../queue/who.ts'
 import { idleSaid } from '../queue/idle.ts'
 import { overSaid } from '../queue/overtime.ts'
+import { onUnsaved } from './unsaved.ts'
 import { KIND_WORDS, LIMITED } from '../queue/kinds.ts'
 
 type Press = { item: string; value?: PressValue }
@@ -41,7 +42,7 @@ export function App() {
   const press = useCallback(({ item, value }: Press) => pressed(item, value), [])
   const [openedItem, setOpenedItem] = useState<OpenedItem | null>(null)
   const onOpened = useCallback(({ item }: { item: string }) => setOpenedItem((was) => ({ item, n: (was?.n ?? 0) + 1 })), [])
-  const host = useKehikot({ onPress: press, onOpened })
+  const host = useKehikot({ onPress: press, onOpened, onUnsaved })
   const items = useMemo(() => headerItems(), [])
   const { header } = host
   useEffect(() => header(items), [header, items])
