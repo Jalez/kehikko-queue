@@ -111,6 +111,25 @@ describe('a lease ends, and its server\'s whole group is stopped', () => {
     expect(l.get(lease.id)!).toMatchObject({ state: 'ended', why: 'Its time ran out.' })
     expect(await until(() => !alive(lease.pid!))).toBe(true)
   })
+  test('looked at on a clock only while there is one, also one picked up after a restart', async () => {
+    const dir = scratch()
+    const make = () => {
+      const one = new Leases({ dir, most: () => 3, free: async () => true, tickMs: 20 })
+      held.push(one)
+      return one
+    }
+    const l = make()
+    expect(l.ticking).toBe(false)
+    const session = spawn('sleep', ['30'])
+    const lease = await l.take(ask({ sessionPid: session.pid! }))
+    if (typeof lease === 'string') throw new Error(lease)
+    expect(l.ticking).toBe(true)
+    expect(make().ticking).toBe(true)
+    /* Nobody calls tick: the clock finds the session gone, ends the lease, and stops. */
+    session.kill('SIGKILL')
+    expect(await until(() => l.get(lease.id)!.state === 'ended')).toBe(true)
+    expect(l.ticking).toBe(false)
+  })
   test('the agent session that asked has ended', async () => {
     const session = spawn('sleep', ['30'])
     const l = leases()

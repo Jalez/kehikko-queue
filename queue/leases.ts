@@ -81,6 +81,8 @@ export interface LeasesOptions {
   /** Whether nothing listens on a port. Tests replace it. */
   free?: (port: number) => Promise<boolean>
   changed?(): void
+  /** How often every lease is looked at (`tick`), while there is one; none: only when asked. */
+  tickMs?: number
 }
 
 const newId = () => `l${Date.now().toString(36)}${randomBytes(3).toString('hex')}`
@@ -130,6 +132,7 @@ export class Leases {
   readonly #taking = new Set<number>()
   /** Leases being taken now, each counted once however many ports it takes. */
   #takingLeases = 0
+  #timer: ReturnType<typeof setInterval> | null = null
 
   constructor(readonly options: LeasesOptions) {
     this.#clock = options.clock ?? Date.now
@@ -144,6 +147,24 @@ export class Leases {
       }
     }
     this.#load()
+    this.#follow()
+  }
+
+  /** Whether the leases are being looked at on a clock now. */
+  get ticking(): boolean {
+    return this.#timer !== null
+  }
+
+  /** The clock runs while a lease does, and never with none: there is then nothing to look at. */
+  #follow(): void {
+    const wanted = !!this.options.tickMs && this.running().length > 0
+    if (wanted && !this.#timer) {
+      this.#timer = setInterval(() => this.tick(), this.options.tickMs)
+      this.#timer.unref?.()
+    } else if (!wanted && this.#timer) {
+      clearInterval(this.#timer)
+      this.#timer = null
+    }
   }
 
   get #dir() {
@@ -293,6 +314,7 @@ export class Leases {
       }
       lease.pid = started.pid
       this.#leases.set(lease.id, lease)
+      this.#follow()
       this.#changed()
       void started.exited.then(
         (code) => {
@@ -332,6 +354,7 @@ export class Leases {
     lease.endedAt = this.#clock()
     capLog(this.#log(lease.id))
     this.#prune()
+    this.#follow()
     if (tell) this.#changed()
   }
 
