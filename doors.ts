@@ -117,13 +117,8 @@ export function queue(): Queue {
 
 /** The dev-server leases of this process. Tests make their own with `new Leases`. */
 let leasesHeld: Leases | null = null
-let leaseTimer: ReturnType<typeof setInterval> | null = null
 export function leases(): Leases {
-  if (!leasesHeld) {
-    leasesHeld = new Leases({ dir: DIR, most: () => leasesOf(valuesOf(DIR)), changed: runsChanged })
-    leaseTimer = setInterval(() => leasesHeld?.tick(), 5000)
-    leaseTimer.unref?.()
-  }
+  leasesHeld ??= new Leases({ dir: DIR, most: () => leasesOf(valuesOf(DIR)), changed: runsChanged, tickMs: 5000 })
   return leasesHeld
 }
 
