@@ -49,8 +49,6 @@ export function serveFrom(origin: string): void {
   served = origin
 }
 
-export const servedOrigin = (): string => served
-
 export function skillTemplate(name: string): string | null {
   if (!OFFERED.some((one) => one.name === name)) return null
   return readFileSync(join(PLUGIN_DIR, 'skills', name, 'SKILL.md'), 'utf8')

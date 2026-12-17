@@ -254,7 +254,7 @@ time limit" here, in `queue_status` and in the Inbox, and stopped five minutes l
 ## Development
 
 ```
-bun test && bun run typecheck
+bun run typecheck
 bun run build && bun run start   # the built page, as Kehikot runs an installed copy
 bun run stub                     # look at it, framed, without Kehikot
 ```

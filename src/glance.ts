@@ -271,12 +271,6 @@ export function tileLayout(width: number | null, count = 2): TileLayout {
   return { columns, tile, axes, plot: axes ? AXES_HEIGHT : SPARK_HEIGHT, compact: columns === 1 }
 }
 
-/** How tall the two tiles stand in one column, in px: two rows and the hairline between. */
-export function columnHeight(layout: TileLayout): number {
-  const row = 2 * PAD_Y + HEAD_HEIGHT + ROW_GAP + (layout.compact ? 0 : SUB_HEIGHT + ROW_GAP) + layout.plot
-  return 2 * row + DIVIDER
-}
-
 /** Which point a pointer `x` px across a plot `width` px wide is on: the nearest point of a line, the bar it is over. */
 export function indexAt(x: number, width: number, count: number, kind: 'line' | 'bar'): number | null {
   if (count <= 0 || width <= 0) return null
@@ -336,12 +330,6 @@ export interface Tip {
 
 /** The longest line a tooltip holds, in characters: it fits about 15 rem at 12 px without wrapping. */
 export const TIP_LINE_MAX = 28
-
-/** A tooltip's lines, in order, none empty. */
-export const tipLines = (tip: Tip): string[] => [tip.value, tip.detail, tip.note].filter(Boolean)
-
-/** A label cut to fit a tooltip's line. */
-export const clip = (text: string, most = TIP_LINE_MAX): string => (text.length <= most ? text : `${text.slice(0, most - 1).trimEnd()}…`)
 
 export const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 
