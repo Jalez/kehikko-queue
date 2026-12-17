@@ -48,13 +48,13 @@ async function deadPid(): Promise<number> {
 
 describe('a waiting run dropped for good is told', () => {
   test('its command stopped waiting (Kehikot away longer than the CLI waits): cancelled, and the asking session told', async () => {
-    const told: Array<{ run: Run; watched: boolean }> = []
+    const told: Run[] = []
     const q = new Queue({
       dir: scratch('holder'),
       capacity: () => ({ most: 2, idleAbove: 30, waitMs: 10 * 60_000 }),
       /* Swamped: the run waits. */
       busy: () => ({ load: 99, idle: 0, pressure: 'critical' }),
-      ended: (run, watched) => told.push({ run, watched }),
+      ended: (run) => void told.push(run),
     })
     queues.push(q)
     const holder = await deadPid()
@@ -62,7 +62,7 @@ describe('a waiting run dropped for good is told', () => {
     /* The queue's next look (`enqueue` takes one at once) finds its command gone. */
     q.tick()
     expect(q.get(run.id)!.state).toBe('cancelled')
-    expect(told.map((one) => [one.run.id, one.run.why, one.watched])).toEqual([[run.id, 'The command that asked for it stopped waiting before it started.', false]])
+    expect(told.map((one) => [one.id, one.why])).toEqual([[run.id, 'The command that asked for it stopped waiting before it started.']])
   })
 })
 
@@ -77,7 +77,7 @@ describe('a report waiting to be told survives Queue restarting', () => {
         {
           file,
           clock: () => now,
-          send: async (_token, body) => (sent.push(body), answer),
+          send: async (_token, body) => (sent.push(body), { told: answer, id: null }),
           later: (then, ms) => {
             timers.push({ at: now + ms, then })
             return { cancel: () => {} }
@@ -87,7 +87,7 @@ describe('a report waiting to be told survives Queue restarting', () => {
       )
     const first = make('refused')
     const run = { ...new Queue({ dir: scratch('q'), capacity: () => ({ most: 1, idleAbove: 30, waitMs: 1 }), busy: () => ({ load: 0, idle: null, pressure: null }) }).enqueue(ask()), state: 'cancelled' as const, finishedAt: now, why: 'The command that asked for it stopped waiting before it started.' }
-    first.ended(run, false)
+    first.ended(run)
     expect(existsSync(file)).toBe(true)
     /* Queue stops before it is due; a new one starts on the same folder. */
     timers.length = 0

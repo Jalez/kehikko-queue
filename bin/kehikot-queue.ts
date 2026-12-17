@@ -86,6 +86,7 @@ import { coresFor } from '../queue/kinds.ts'
 
 const ID = 'kehikot.queue'
 const TOKEN_HEADER = 'x-kehikot-queue-token'
+const PLACE_HEADER = 'x-kehikot-place'
 const SAY = (line: string) => process.stderr.write(`kehikot-queue: ${line}\n`)
 
 type Env = Record<string, string | undefined>
@@ -542,7 +543,7 @@ export async function queued(parsed: Parsed, env: Env = process.env, cwd = proce
      Queue that came back, keeping its turn behind what runs there, instead of running here around it.
      A few times at most; then it runs here, as before. */
   const instead = (why: string) => (/restarted before/.test(why) && again < AGAIN_MOST ? (SAY(`Queue restarted before ${id} started; asking for it again.`), queued(parsed, env, cwd, again + 1)) : outside(parsed.argv, why, parsed.kind, env))
-  return follow(url, token, id, { expect: parsed.expect, instead, find: () => locate(env, 0, null) })
+  return follow(url, token, id, { expect: parsed.expect, instead, find: () => locate(env, 0, null), session: parsed.session, place: parsed.place })
 }
 
 /** The CLI as a shell runs it (the wrapper beside this file), quoted: its path has spaces on macOS. */
@@ -566,7 +567,7 @@ export function detachedLine(id: string, run: { state?: string; position?: numbe
  * the queue, not the command, is the trouble (it lost the run, or never started it): `run` runs the
  * command here; `wait` has nothing to run and says so.
  */
-export async function follow(start: string, token: string, id: string, options: { expect: 'fail' | null; instead: ((why: string) => Promise<number>) | null; find?: () => Promise<string | null> }): Promise<number> {
+export async function follow(start: string, token: string, id: string, options: { expect: 'fail' | null; instead: ((why: string) => Promise<number>) | null; find?: () => Promise<string | null>; session?: string | null; place?: string | null }): Promise<number> {
   let url = start
   const insteadOr = (why: string, code: number) => (options.instead ? options.instead(why) : (SAY(why), Promise.resolve(code)))
   let from = 0
@@ -574,7 +575,7 @@ export async function follow(start: string, token: string, id: string, options: 
   let lostSince: number | null = null
   for (;;) {
     try {
-      const response = await fetch(`${url}/api/queue/follow?id=${encodeURIComponent(id)}&from=${from}`, { headers: { [TOKEN_HEADER]: token } })
+      const response = await fetch(`${url}/api/queue/follow?id=${encodeURIComponent(id)}&from=${from}${options.session ? `&session=${encodeURIComponent(options.session)}` : ''}`, { headers: { [TOKEN_HEADER]: token, ...(options.place ? { [PLACE_HEADER]: options.place } : {}) } })
       if (response.status === 404) return insteadOr(options.instead ? 'Queue lost the run.' : `There is no run ${id} in the queue (it may have been forgotten). kehikot-queue status lists them.`, 2)
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
       lostSince = null
@@ -644,7 +645,7 @@ export async function waitOn(id: string, env: Env = process.env): Promise<number
     SAY(`stopped waiting; ${id} goes on in the queue.`)
     process.exit(130)
   })
-  return follow(url, token, id, { expect: null, instead: null, find: () => locate(env, 0, null) })
+  return follow(url, token, id, { expect: null, instead: null, find: () => locate(env, 0, null), session: sessionOf(env), place: env.KEHIKOT_PLACE || null })
 }
 
 /** What `cancel` asks for. `reason`: why, needed for a run this shell's session did not ask for (issue #60). */
