@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { runFeatures } from 'kehikot-module-protocol/testing/gherkin'
 
 import { MACHINE } from './machine.ts'
+import { kehikotSteps } from './steps-kehikot.ts'
 import { knownUseCases, steps } from './steps.ts'
 import { QueueWorld, stopServing } from './world.ts'
 
@@ -20,7 +21,7 @@ const features = readdirSync(import.meta.dir)
 
 runFeatures({
   features,
-  steps,
+  steps: [...steps, ...kehikotSteps],
   world: async () => new QueueWorld(),
   runner: { describe, test },
   timeout: 90_000,

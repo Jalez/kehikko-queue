@@ -13,7 +13,9 @@ what follows is how THIS repository is built, and the rules a change here keeps.
   `behaviour/*.feature`, hand-written Gherkin, each tagged with the use cases it walks; their sentences are bound in
   `behaviour/steps.ts` and played by the protocol's runner (`runFeatures`, `behaviour/features.test.ts`) against the
   real module served as `serve.ts` serves it (`behaviour/world.ts`), in a temporary machine folder and project
-  (`behaviour/machine.ts`, preloaded by `bunfig.toml`). A use case no scenario walks is in `behaviour/uncovered.json`,
+  (`behaviour/machine.ts`, preloaded by `bunfig.toml`). Where a scenario needs Kehikot (Space runs, a result told to
+  its session, a held app restart) it plays against the protocol's stand-in Kehikot (`fakeKehikot`,
+  `behaviour/steps-kehikot.ts`), held to Queue's manifest. A use case no scenario walks is in `behaviour/uncovered.json`,
   which only shrinks. `bun run test` runs them; CI runs them with `bun test`.
 - There is no `test/` folder: CI runs the typecheck, the scenarios, the checks (`check:rows`, the shared module-ci's
   health, door and serving checks), the build and the visual shots.

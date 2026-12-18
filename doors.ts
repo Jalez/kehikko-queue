@@ -182,8 +182,14 @@ export async function takeBack(token: string, id: number, ask: typeof askHost = 
   }
 }
 
+/** How long a result waits to be read before its session is told: `READ_WINDOW_MS`, unless `KEHIKOT_QUEUE_READ_WINDOW_MS` says (the scenarios' shorter wait). */
+const readWindowMs = (env: Record<string, string | undefined> = process.env): number | undefined => {
+  const said = Number(env.KEHIKOT_QUEUE_READ_WINDOW_MS)
+  return env.KEHIKOT_QUEUE_READ_WINDOW_MS && Number.isFinite(said) && said > 0 ? said : undefined
+}
+
 /** The reports of this process: held for a while, taken back when read, gathered per session (`queue/reports.ts`). */
-export const reports = new Reports({ send: (token, body, key) => notify(token, body, key), takeBack: (token, id) => takeBack(token, id), file: join(DIR, 'reports.json') }, noticeFor)
+export const reports = new Reports({ send: (token, body, key) => notify(token, body, key), takeBack: (token, id) => takeBack(token, id), file: join(DIR, 'reports.json'), windowMs: readWindowMs() }, noticeFor)
 
 /** The page's streams: the queue, and one run's output (`live.ts`). In `vite.config.ts` and `serve.ts` both. */
 export const stream = makeStream(
