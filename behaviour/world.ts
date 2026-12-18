@@ -5,13 +5,20 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-import { skillPath } from 'kehikot-module-protocol'
+import { skillPath, type SpacesRunsResult } from 'kehikot-module-protocol'
+import { fakeKehikot, type FakeKehikot } from 'kehikot-module-protocol/testing'
 import type { GherkinWorld } from 'kehikot-module-protocol/testing/gherkin'
 import type { Running } from 'kehikot-module-protocol/run'
 
+import { unqueue } from '../src/components/space-runs.tsx'
+import { SPACE_RUNS_ASKED, spaceRunsOf } from '../src/space-runs.ts'
 import { MACHINE_ENV } from './machine.ts'
 
 const REPO = dirname(import.meta.dir)
+
+/** The agent's conversation a scenario places in Kehikot: the place token its door calls carry, and its own id. */
+export const AGENT_TOKEN = 'queue-agent-conversation-0001'
+export const AGENT_CONVERSATION = '4f2a91c0-1111-4222-8333-444455556666'
 
 /** What a door answered: its words, and whether it refused. */
 export interface Said {
@@ -105,6 +112,16 @@ export class QueueWorld implements GherkinWorld {
   read = ''
   /** The port of the last lease. */
   port = 0
+  /** Space runs as the page last read them from Kehikot. */
+  spaceRuns: SpacesRunsResult | null = null
+  /** Kehikot for this scenario, once a step needs it: the protocol's stand-in, which the served module asks and no other. */
+  private host: FakeKehikot | null = null
+  private unhost: (() => void) | null = null
+  /** The place token the agent's door calls carry, once it is placed. */
+  private token: string | null = null
+  /** The app restart Kehikot asked Queue to hold: what Queue answered, and its run's id. */
+  restartHeld: { held: boolean; ahead: number; why: string } | null = null
+  private restartId: string | null = null
 
   constructor() {
     this.project = this.dir('project')
@@ -123,6 +140,56 @@ export class QueueWorld implements GherkinWorld {
     this.ticket = doors.TICKET
   }
 
+  /** Kehikot, as this scenario has it (`fakeKehikot`, held to Queue's manifest): the served module asks it, and no other, until the end. */
+  async kehikot(): Promise<FakeKehikot> {
+    if (this.host) return this.host
+    const { running, doors } = await served()
+    const host = fakeKehikot({ project: this.project, projectName: 'Shop', projectId: 'shop-0001', modules: [{ ...doors.MANIFEST, origin: running.origin }] })
+    this.unhost = await host.install()
+    this.host = host
+    return host
+  }
+
+  /** The agent's conversation is placed in Kehikot: from now on its tool calls carry the token. */
+  async place(): Promise<void> {
+    const host = await this.kehikot()
+    host.place(AGENT_TOKEN, { module: 'kehikot.claude', name: 'Claude' }, [], AGENT_CONVERSATION)
+    this.token = AGENT_TOKEN
+  }
+
+  /** Kehikot asks Queue to hold an app restart behind its runs, as "Restart to update" does; the restart's run is kept by its label. */
+  async holdRestart(label: string): Promise<{ held: boolean; ahead: number; why: string }> {
+    const host = await this.kehikot()
+    const said = await host.holdRestart({ reason: 'app-update', label })
+    this.restartHeld = said
+    const listed = await this.status()
+    const line = listed.text.split('\n').find((one) => one.includes(`— ${JSON.stringify(label)} (restart)`))
+    this.restartId = line?.split(' ')[0] ?? null
+    return said
+  }
+
+  /** The held restart's run id. */
+  restart(): string {
+    if (!this.restartId) throw new Error('Queue holds no app restart in this scenario')
+    return this.restartId
+  }
+
+  /** The page reads Space runs from Kehikot, as `useSpaceRuns` does. */
+  async lookAtSpaceRuns(): Promise<SpacesRunsResult | null> {
+    const host = await this.kehikot()
+    this.spaceRuns = spaceRunsOf(await host.request('spaces.runs', { ...SPACE_RUNS_ASKED }))
+    return this.spaceRuns
+  }
+
+  /** The person's Cancel of a start waiting in Space runs, as the page sends it; then the page reads again. */
+  async cancelStart(title: string): Promise<void> {
+    const host = await this.kehikot()
+    const one = this.spaceRuns?.waiting.find((wait) => wait.title === title)
+    if (!one) throw new Error(`Space runs shows no start ${JSON.stringify(title)} waiting`)
+    this.read = (await unqueue(host.request as never, one.id)) ?? ''
+    await this.lookAtSpaceRuns()
+  }
+
   private async door(path: string, init: RequestInit = {}): Promise<Response> {
     if (!this.origin) await this.open()
     return fetch(`${this.origin}${path}`, init)
@@ -132,7 +199,7 @@ export class QueueWorld implements GherkinWorld {
 
   /** An agent's tool call on `/mcp`, as an agent CLI makes one. */
   async tool(name: string, args: Record<string, unknown>, headers: Record<string, string> = {}): Promise<Said> {
-    const response = await this.door('/mcp', {
+    const response = await this.door(this.token ? `/mcp?kehikot-place=${encodeURIComponent(this.token)}` : '/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json', ...headers },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
@@ -343,12 +410,16 @@ export class QueueWorld implements GherkinWorld {
       }
     }
     for (const [, run] of this.runs) await this.act({ op: 'cancel', id: run.id }).catch(() => null)
+    /* A held app restart left waiting would hold every later scenario's runs behind it. */
+    if (this.restartId) await this.act({ op: 'cancel', id: this.restartId }).catch(() => null)
     for (const [, lease] of this.leaseIds) await this.act({ op: 'release', id: lease.id }).catch(() => null)
     for (const key of this.settings.splice(0)) await this.setting(key, 0).catch(() => null)
     for (const [name, value] of this.envSet) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
+    this.unhost?.()
+    await this.host?.close()
     for (const one of this.made) rmSync(one, { recursive: true, force: true })
   }
 }

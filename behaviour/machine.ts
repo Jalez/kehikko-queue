@@ -15,6 +15,8 @@ export const MACHINE_ENV = {
   KEHIKOT_LAUNCH_DIR: join(MACHINE, 'launch'),
   /* A run gets this process's environment, not the login shell's: the scenarios say what is in it. */
   KEHIKOT_QUEUE_LOGIN_ENV: 'off',
+  /* A result waits a second to be read before its session is told (`READ_WINDOW_MS` is a minute). */
+  KEHIKOT_QUEUE_READ_WINDOW_MS: '1000',
 }
 
 for (const [name, value] of Object.entries(MACHINE_ENV)) process.env[name] = value
