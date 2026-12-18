@@ -8,8 +8,8 @@ Feature: Seeing the queue and its results
 
   @UC-QUEUE-15
   Scenario: queue_status lists what runs and what finished, and this computer's limits
-    Given an agent's run "running one" is running and holds the slot
-    And an agent's run "done one" has passed
+    Given an agent's run "done one" has passed
+    And an agent's run "running one" is running and holds the slot
     When an agent reads the queue
     Then the agent is told "This computer:"
     And the agent reads "running one" under "Running"
