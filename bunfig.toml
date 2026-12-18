@@ -1,0 +1,3 @@
+[test]
+# Nothing of the person's running app reaches a scenario, and the module lives in a machine folder of its own.
+preload = ["./behaviour/setup.ts"]

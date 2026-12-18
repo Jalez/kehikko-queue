@@ -9,7 +9,13 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 
 - What the module does is tested by end-to-end scenarios against the real module. There are no unit or
   integration tests: new behaviour comes with its scenario.
-- There is no `test/` folder: CI runs the typecheck, the checks (`check:rows`, the shared module-ci's
+- The use cases are `docs/use-cases.md` (`UC-QUEUE-n`; an id is for good). The scenarios are
+  `behaviour/*.feature`, hand-written Gherkin, each tagged with the use cases it walks; their sentences are bound in
+  `behaviour/steps.ts` and played by the protocol's runner (`runFeatures`, `behaviour/features.test.ts`) against the
+  real module served as `serve.ts` serves it (`behaviour/world.ts`), in a temporary machine folder and project
+  (`behaviour/machine.ts`, preloaded by `bunfig.toml`). A use case no scenario walks is in `behaviour/uncovered.json`,
+  which only shrinks. `bun run test` runs them; CI runs them with `bun test`.
+- There is no `test/` folder: CI runs the typecheck, the scenarios, the checks (`check:rows`, the shared module-ci's
   health, door and serving checks), the build and the visual shots.
 
 ## Where things are
@@ -92,6 +98,7 @@ what follows is how THIS repository is built, and the rules a change here keeps.
 
 ```
 bun run typecheck               # before every commit
+bun run test                    # the scenarios in behaviour/, end to end
 bun run check:door              # what the MCP door says about its tools
 bun run check:parts             # how the module follows the parts of an epic
 bun run check:rows              # the header and footer in kehikot.rows.json follow the rule
