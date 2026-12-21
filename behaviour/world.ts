@@ -1,3 +1,4 @@
+import type { Controlled } from './controlled.ts'
 import { spawn } from 'node:child_process'
 import { closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -94,6 +95,7 @@ async function closedPort(): Promise<number> {
  * The world names runs by label; it keeps each run's id and key as the module answered them.
  */
 export class QueueWorld implements GherkinWorld {
+  controlled?: Controlled
   readonly project: string
   private readonly made: string[] = []
   private readonly envSet = new Map<string, string | undefined>()
@@ -401,6 +403,7 @@ export class QueueWorld implements GherkinWorld {
   }
 
   async end(): Promise<void> {
+    await this.controlled?.close()
     /* Nothing this scenario asked for goes on into the next: what still waits or runs is cancelled, as the person would. */
     for (const label of this.holds.keys()) {
       try {

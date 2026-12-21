@@ -68,7 +68,8 @@ the line is tested.
 ## Writing a test
 
 - A test is a scenario in `behaviour/*.feature` that names the use cases it covers as `@UC-QUEUE-…` tags above
-  `Scenario:`. Its sentences are bound to the step definitions in `behaviour/steps.ts`, played against the real module
-  (`behaviour/world.ts`). There are no unit or integration tests.
+  `Scenario:`. Its sentences are bound to the step definitions in `behaviour/steps*.ts` and run by `bun test behaviour`.
+  The scheduler scenarios use real shells with controlled time and CPU samples. The page scenarios render
+  Queue in an isolated DOM with those runs. The other scenarios use the served module in `behaviour/world.ts`.
 - One happy path through the use case, plus at most one failure: the one that matters to the person.
 - Nothing about layout: steps say what the person or the agent can tell.
