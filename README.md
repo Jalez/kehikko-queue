@@ -260,3 +260,26 @@ bun run stub                     # look at it, framed, without Kehikot
 ```
 
 How it is built and the rules a change keeps: [CLAUDE.md](CLAUDE.md).
+
+### Opting one checkout into Bee browser tests
+
+Disabled by default. In the machine Queue directory (on macOS, `~/Library/Application Support/Kehikot/queue`),
+the operator can provision a private `bee/` directory outside the checkout:
+
+- `project` contains the absolute physical path of the approved Jalez/kehikko checkout on one line.
+- `kehikko-browser` is an executable trusted by the operator, never a link into a job.
+  Install a reviewed copy of the host's `dev/bee-browser-tests.sh` under that name with its reviewed
+  `bee.sh` alongside it, or an equivalent fixed runner. Protect the directory and both files from job writes.
+  The runner gets a single full SHA, system PATH and HOME, starts in Queue's directory, and must fetch that
+  exact commit from the fixed repository on Bee, stream logs and exit with the test status. It must enforce
+  its own remote timeout and concurrency limit if the connection drops. Only approve trusted code for this runner.
+
+Use `queue_run` with `{"recipe":"kehikko-browser","sha":"<40 lowercase hex digits>","cwd":"<approved root>"}`.
+Omit command and preflight. Queue checks clean HEAD, origin and reachability from a local origin tracking
+branch at submission and start. Tracking refs can be stale. The runner's fetch is authoritative.
+No workspace files or caller environment are forwarded. Other jobs keep their local behavior.
+
+One Bee dispatcher can run alongside full local slots. Restart barriers cover both. Read the usual
+queue_status, queue_wait and log. queue_cancel stops the local process group. A remote process may
+survive disconnection or cancellation, so check Bee before retrying. Queue never retries or switches
+to local execution. A module restart cancels pending Bee requests to avoid replaying an uncertain dispatch.

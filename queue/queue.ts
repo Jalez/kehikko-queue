@@ -1,3 +1,4 @@
+import { beeCommand, beeEnv } from './bee.ts'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -71,6 +72,7 @@ export interface Asker {
 
 
 export interface Ask {
+  bee?: string
   argv: string[]
   cwd: string
   env: Record<string, string>
@@ -118,6 +120,7 @@ export interface Run {
   refs: string[]
   epic: string | null
   project: string | null
+  bee?: string
   argv: string[]
   cwd: string
   asker: Asker
@@ -352,7 +355,7 @@ export class Queue {
     const now = this.#clock()
     for (const run of kept) {
       /* A held app restart needs no environment; an agent's run gets this module's own again. */
-      const env = run.state === 'queued' && run.kind !== 'restart' ? (this.options.restoreEnv?.(run) ?? null) : null
+      const env = run.state === 'queued' && run.kind !== 'restart' && !run.bee ? (this.options.restoreEnv?.(run) ?? null) : null
       const stale = run.state === 'queued' && run.kind === 'restart' ? staleHoldSaid(run.label, this.options.restarted) : null
       if (stale) {
         /* Kehikot restarted since it was held (issue #85): done, and its host and token are gone, so nobody is told. */
@@ -362,7 +365,7 @@ export class Queue {
       } else if (run.state === 'queued' && env) {
         this.#env.set(run.id, env)
       } else if (run.state === 'queued') {
-        Object.assign(run, { state: 'cancelled', finishedAt: now, why: 'The queue restarted before this run started. Ask for it again.' })
+        Object.assign(run, { state: 'cancelled', finishedAt: now, why: run.bee ? 'Queue restarted. Verify Bee status before resubmitting.' : 'The queue restarted before this run started. Ask for it again.' })
         this.#told(run)
       } else if (run.state === 'running') {
         const code = exitOf(exitFile(exitDir(this.options.dir), run.id))
@@ -439,6 +442,7 @@ export class Queue {
       epic: ask.epic,
       project: ask.project,
       argv: ask.argv,
+      ...(ask.bee ? { bee: ask.bee } : {}),
       cwd: ask.cwd,
       asker: ask.asker,
       origin: ask.origin ?? null,
@@ -513,6 +517,7 @@ export class Queue {
     if (run.state === 'running' && run.pid !== null) stopGroup(run.pid)
     /* A held app restart cancelled here: the host is told, and does not restart. */
     if (run.kind === 'restart' && run.hold) void this.options.release?.(run.hold, false).catch(() => null)
+    if (run.bee && run.state === 'running') why += ' Bee may still be running. Verify before retrying.'
     Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why, ...(cancelledBy ? { cancelledBy } : {}) })
     this.#env.delete(run.id)
     this.#changed(run)
@@ -672,7 +677,7 @@ export class Queue {
   #lookAtIdle(): void {
     const sampler = this.#sampler
     const now = this.#clock()
-    const running = this.#running().filter((run) => run.pid !== null)
+    const running = this.#running().filter((run) => run.pid !== null && !run.bee)
     for (const id of [...this.#watches.keys()]) {
       if (running.some((run) => run.id === id)) continue
       this.#watches.delete(id)
@@ -771,12 +776,14 @@ export class Queue {
       if (!existsSync(run.cwd)) throw new Error(`${run.cwd} is not there any more.`)
       /* KEHIKOT_QUEUE_RUN: a `kehikot-queue run` inside this run runs at once instead of queueing behind it. */
       /* The project's pinned tools (`mise exec --`), and what the run's log is told of its environment first (#793). */
-      const tools = withTools(run.argv, run.cwd, env)
+      const tools = run.bee
+        ? { argv: beeCommand(this.options.dir, run.cwd, run.bee), said: `Bee ${run.bee}. If interrupted, check Bee before retrying.` }
+        : withTools(run.argv, run.cwd, env)
       const log = logFile(logsDir(this.options.dir), run.id)
-      const notes = [this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
+      const notes = [run.bee ? null : this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
       if (notes.length) appendFileSync(log, notes.map((one) => `kehikot-queue: ${one}\n`).join(''), { mode: 0o600 })
       this.#paths.set(run.id, env.PATH ?? '')
-      const started = this.#spawner.start({ argv: tools.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
+      const started = this.#spawner.start({ argv: tools.argv, cwd: run.bee ? this.options.dir : run.cwd, env: run.bee ? beeEnv() : { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
       run.state = 'running'
       run.pid = started.pid
       if (started.group) run.group = true

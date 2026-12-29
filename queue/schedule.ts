@@ -33,6 +33,7 @@ export interface Capacity {
 }
 
 export interface Waiting {
+  bee?: string
   id: string
   /** Lower goes first: 0 is a push. */
   pri: number
@@ -45,6 +46,7 @@ export interface Waiting {
 
 /** What is running, as far as the schedule needs: its kind; and, for what an app restart waits on, its name and idleness. */
 export interface Running {
+  bee?: string
   kind: string
   id?: string
   label?: string
@@ -108,7 +110,7 @@ export const restartGoesAt = (queuedAt: number, capacity: Capacity): number => q
  * and it waits for a working one only until `restartGoesAt` (issue #85).
  */
 export function decide(waiting: readonly Waiting[], running: number | readonly Running[], busy: Busy, now: number, capacity: Capacity): Decision {
-  const runs = asRuns(running)
+  let runs = asRuns(running)
   if (!waiting.length) return { start: null, why: 'Nothing is waiting.' }
   const order = ordered(waiting)
   /* The app restart has gone: nothing starts for it to cut off. */
@@ -120,6 +122,11 @@ export function decide(waiting: readonly Waiting[], running: number | readonly R
     return { start: null, why: `The app restart waits for ${restartWaitsOn(runs, 0, now)} to finish.` }
   }
   if (barrier > 0) waiting = order.slice(0, barrier)
+  // Restart barriers span both machines. Only local runs count against Mac limits.
+  const remote = ordered(waiting).find((one) => one.bee)
+  if (remote && !runs.some((one) => one.bee)) return { start: remote.id, overdue: false }
+  waiting = waiting.filter((one) => !one.bee)
+  runs = runs.filter((one) => !one.bee)
   if (runs.length >= capacity.most) return { start: null, why: `${runs.length} running, and ${capacity.most} at once is the most.` }
   const queue = ordered(waiting).filter((one) => !full(one, runs, capacity))
   if (!queue.length) return { start: null, why: 'Every waiting run\'s kind is running as many at once as it may.' }
@@ -135,7 +142,7 @@ export function decide(waiting: readonly Waiting[], running: number | readonly R
  * it waits for. `position` counts from 1.
  */
 export function waitingSaid(id: string, waiting: readonly Waiting[], running: number | readonly Running[], busy: Busy, now: number, capacity: Capacity): string {
-  const runs = asRuns(running)
+  let runs = asRuns(running)
   const queue = ordered(waiting)
   const at = queue.findIndex((one) => one.id === id)
   if (at < 0) return ''
@@ -153,6 +160,8 @@ export function waitingSaid(id: string, waiting: readonly Waiting[], running: nu
     const anyway = barrier === 0 ? `; the restart goes in ${minutes(restartGoesAt(queue[barrier]!.queuedAt, capacity) - now)} anyway` : ''
     return `${ahead}: waits behind the app restart, which would cut it off; the restart waits for ${restartWaitsOn(runs, barrier, now)}${anyway}.`
   }
+  if (me.bee) return runs.some((one) => one.bee) ? 'Waiting for the Bee slot.' : 'In line for Bee.'
+  runs = runs.filter((one) => !one.bee)
   if (runs.length >= capacity.most) return `${ahead}: waiting for one of the ${runs.length} running to finish (${capacity.most} at once).`
   const room = kindRoom(me.kind, runs, capacity)
   if (room && room.now >= room.most) {
