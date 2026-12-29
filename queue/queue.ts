@@ -189,7 +189,7 @@ export interface QueueOptions {
   restarted?: Restarted | null
   /** How often the queue looks at the machine and its runs while one waits or runs, in ms. 0: only when asked (tests). */
   tickMs?: number
-  /** How long until `busy` can say how busy the machine is, in ms (the first look after a quiet while): nothing starts before. */
+  /** How long until `busy` can say how busy the machine is, in ms (the first look after a quiet while): only local work waits for this sample. */
   settling?(): number
   /**
    * Tell the host a restart it asked to have held may go (`go: true`), or was cancelled (protocol 2.110.0,
@@ -661,8 +661,10 @@ export class Queue {
     this.#lookAtIdle()
     this.#lookAtOvertime()
     const busy = this.options.busy()
-    while (!(this.#waiting().length && this.#settles())) {
-      const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
+    for (;;) {
+      const waiting = this.#waiting()
+      if (!waiting.length) break
+      const decision = decide(waiting, this.#runningSeen(), busy, this.#clock(), this.options.capacity(), this.#settles())
       if (decision.start === null) break
       this.#start(this.#runs.get(decision.start)!, decision.overdue)
     }

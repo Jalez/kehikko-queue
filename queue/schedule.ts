@@ -109,26 +109,35 @@ export const restartGoesAt = (queuedAt: number, capacity: Capacity): number => q
  * sleeping run: the queue stops a run idle in its slot whatever waits (issue #60, `queue/queue.ts`);
  * and it waits for a working one only until `restartGoesAt` (issue #85).
  */
-export function decide(waiting: readonly Waiting[], running: number | readonly Running[], busy: Busy, now: number, capacity: Capacity): Decision {
-  let runs = asRuns(running)
+export function decide(waiting: readonly Waiting[], running: number | readonly Running[], busy: Busy, now: number, capacity: Capacity, settling = false): Decision {
+  const runs = asRuns(running)
   if (!waiting.length) return { start: null, why: 'Nothing is waiting.' }
   const order = ordered(waiting)
   /* The app restart has gone: nothing starts for it to cut off. */
   if (runs.some((one) => one.kind === RESTART_KIND)) return { start: null, why: 'Kehikot is restarting.' }
   const barrier = order.findIndex((one) => one.kind === RESTART_KIND)
+  // A queued Bee run blocked by the occupied slot must not extend the restart deadline.
+  if (barrier > 0 && now >= restartGoesAt(order[barrier]!.queuedAt, capacity) &&
+      runs.some((one) => one.bee) && order.slice(0, barrier).every((one) => one.bee))
+    return { start: order[barrier]!.id, overdue: true }
   if (barrier === 0) {
     if (runs.length === 0) return { start: order[0]!.id, overdue: false }
     if (now >= restartGoesAt(order[0]!.queuedAt, capacity)) return { start: order[0]!.id, overdue: true }
     return { start: null, why: `The app restart waits for ${restartWaitsOn(runs, 0, now)} to finish.` }
   }
-  if (barrier > 0) waiting = order.slice(0, barrier)
-  // Restart barriers span both machines. Only local runs count against Mac limits.
-  const remote = ordered(waiting).find((one) => one.bee)
-  if (remote && !runs.some((one) => one.bee)) return { start: remote.id, overdue: false }
-  waiting = waiting.filter((one) => !one.bee)
-  runs = runs.filter((one) => !one.bee)
+  const ready = barrier < 0 ? order : order.slice(0, barrier)
+  const bee = runs.some((one) => one.bee) ? undefined : ready.find((one) => one.bee)
+  // The Mac sampler only gates local work. Compare both eligible heads in manual order.
+  if (settling) return bee ? { start: bee.id, overdue: false } : { start: null, why: 'Measuring local capacity.' }
+  const local = decideLocal(ready.filter((one) => !one.bee), runs.filter((one) => !one.bee), busy, now, capacity)
+  if (bee && ready.find((one) => one === bee || one.id === local.start) === bee)
+    return { start: bee.id, overdue: false }
+  return local
+}
+
+function decideLocal(waiting: readonly Waiting[], runs: readonly Running[], busy: Busy, now: number, capacity: Capacity): Decision {
   if (runs.length >= capacity.most) return { start: null, why: `${runs.length} running, and ${capacity.most} at once is the most.` }
-  const queue = ordered(waiting).filter((one) => !full(one, runs, capacity))
+  const queue = waiting.filter((one) => !full(one, runs, capacity))
   if (!queue.length) return { start: null, why: 'Every waiting run\'s kind is running as many at once as it may.' }
   const held = heldBy(busy, capacity.idleAbove, runs.length, capacity.most, coresFor(queue[0]!.kind))
   if (held === null) return { start: queue[0]!.id, overdue: false }
