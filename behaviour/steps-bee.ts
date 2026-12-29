@@ -24,7 +24,8 @@ export const beeSteps = defineSteps<QueueWorld>((define) => {
 [ "$#" = 1 ] && [ "$1" = "${git(w, 'rev-parse', 'HEAD')}" ] && [ -z "$KEHIKOT_QUEUE_RUN" ] || exit 99
 echo 'fake runner received only the commit'
 if mkdir bee/first 2>/dev/null; then sleep 60; fi
-exit 17
+if mkdir bee/second 2>/dev/null; then exit 17; fi
+exit 125
 `, { mode: 0o700 })
   })
 

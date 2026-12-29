@@ -15,6 +15,10 @@ Feature: Approved Bee browser runs
     When the agent waits for "second"
     Then the agent is told "fake runner received only the commit"
     And queue_status lists "second" as failed with exit 17
+    When the agent requests Bee as "disconnected"
+    When the agent waits for "disconnected"
+    Then the agent is told "Bee outcome unknown"
+    And queue_status lists "disconnected" as lost
     When "local" finishes
     Then queue_status lists "local" as passed
     And Bee refuses shell text, bad refs, unpushed commits and dirty projects

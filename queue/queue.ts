@@ -268,6 +268,7 @@ export const idleStopSaid = (since: number, now: number): string =>
   `Stopped: idle in its slot for ${Math.max(1, Math.round((now - since) / 60_000))} min. Its processes used almost no CPU and wrote no output, so it gave its slot to the runs waiting. Ask for it again if it still needs to run.`
 
 /** Why a run is lost, in the person's words. */
+const beeUnknown = 'Bee outcome unknown. Bee may still be running. Check the worker before submitting again.'
 export const LOST_WHY = 'Its process ended without reporting, so the queue let go of its slot.'
 
 export class Queue {
@@ -371,7 +372,7 @@ export class Queue {
         const code = exitOf(exitFile(exitDir(this.options.dir), run.id))
         if (code !== null) this.#end(run, code, null, false, endedAt(exitFile(exitDir(this.options.dir), run.id)))
         else if (run.pid === null || !stillRuns(run)) {
-          Object.assign(run, { state: 'lost', finishedAt: now, why: 'Its process ended without reporting while the queue was away.' })
+          Object.assign(run, { state: 'lost', finishedAt: now, why: run.bee ? beeUnknown : 'Its process ended without reporting while the queue was away.' })
           this.#told(run)
         }
         /* Else: still running in its own group; `tick` looks for its exit file. */
@@ -517,7 +518,7 @@ export class Queue {
     if (run.state === 'running' && run.pid !== null) stopGroup(run.pid)
     /* A held app restart cancelled here: the host is told, and does not restart. */
     if (run.kind === 'restart' && run.hold) void this.options.release?.(run.hold, false).catch(() => null)
-    if (run.bee && run.state === 'running') why += ' Bee may still be running. Verify before retrying.'
+    if (run.bee && run.state === 'running') why += ' ' + beeUnknown
     Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why, ...(cancelledBy ? { cancelledBy } : {}) })
     this.#env.delete(run.id)
     this.#changed(run)
@@ -806,7 +807,12 @@ export class Queue {
   }
 
   #end(run: Run, code: number | null, why: string | null, tell = true, at: number | null = null): void {
-    run.state = code === 0 ? 'passed' : 'failed'
+    const unknown = run.bee && run.state === 'running' && code !== 0 && code !== 17
+    if (unknown) {
+      why = beeUnknown
+      code = null
+    }
+    run.state = unknown ? 'lost' : code === 0 ? 'passed' : 'failed'
     run.exit = code
     run.why = why
     run.finishedAt = at ?? this.#clock()
@@ -832,7 +838,7 @@ export class Queue {
    * said in words, and the next waiting run starts at once.
    */
   #lose(run: Run): void {
-    Object.assign(run, { state: 'lost', exit: null, why: LOST_WHY, finishedAt: this.#clock() })
+    Object.assign(run, { state: 'lost', exit: null, why: run.bee ? beeUnknown : LOST_WHY, finishedAt: this.#clock() })
     capLog(logFile(logsDir(this.options.dir), run.id))
     this.#changed(run)
     this.#told(run)
