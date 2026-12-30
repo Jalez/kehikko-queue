@@ -17,7 +17,7 @@ test('sampling gates only local starts, and moving local to top wins once sample
 })
 
 test('occupied Bee consumes no local kind or capacity, overdue work still respects kind limits', () => {
-  const busy = { ...free, idle: 0 }
+  const busy = { ...free, idle: 0, cores: [100, 100, 100, 100] }
   expect(decide([bee, local], [occupied], busy, 50, capacity)).toEqual({ start: 'local', overdue: true })
   expect(decide([bee, local], [occupied, { kind: 'e2e' }], free, 51, capacity).start).toBeNull()
   expect(decide([bee, local], [{ kind: 'e2e' }], busy, 1, capacity).start).toBe('bee')
