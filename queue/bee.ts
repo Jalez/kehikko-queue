@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, sep } from 'node:path'
 
@@ -16,8 +16,9 @@ export function beeCommand(dir: string, cwd: string, sha: unknown): [string, str
     if (readFileSync(join(base, 'project'), 'utf8').trim() !== project ||
         realpathSync(runner) !== runner || runner.startsWith(project + sep) ||
         !lstatSync(runner).isFile()) throw new Error()
+    accessSync(runner, constants.X_OK)
   } catch {
-    throw new Error('Bee is not approved for this project or its trusted runner is missing.')
+    throw new Error('Bee is not approved for this project or its trusted runner is missing or not executable.')
   }
   const git = (...args: string[]) => execFileSync('/usr/bin/git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args], {
     cwd: project, timeout: 3000, env: { ...beeEnv(), GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },

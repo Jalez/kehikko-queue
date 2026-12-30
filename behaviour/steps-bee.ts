@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readRuns } from 'kehikot-module-protocol/serve'
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineSteps } from 'kehikot-module-protocol/testing/gherkin'
 import { MACHINE_ENV } from './machine.ts'
@@ -41,13 +42,26 @@ exit 125
     }
   })
 
-  define('Bee refuses shell text, bad refs, unpushed commits and dirty projects', async (w) => {
+  define('the project records the lost run without a verdict and the failed run with its exit', (w) => {
+    const runs = readRuns(w.project)
+    const result = (label: string) => runs.find((run) => run.id === w.id(label))
+    const lost = result('disconnected')
+    const failed = result('second')
+    if (lost?.state !== 'cancelled' || lost.exit !== null ||
+        failed?.state !== 'failed' || failed.exit !== 17) throw new Error(JSON.stringify(runs))
+  })
+
+  define('Bee refuses non-executable runners, shell text, bad refs, unpushed commits and dirty projects', async (w) => {
     const ask = async (why: string, extra = {}) => {
       const said = await w.tool('queue_run', { recipe: 'kehikko-browser', cwd: w.project, sha: git(w, 'rev-parse', 'HEAD'), ...extra })
       if (!said.refused || !said.text.includes(why)) throw new Error(said.text)
     }
     await ask('without command', { command: 'true' })
     await ask('full lowercase', { sha: 'main' })
+    const runner = join(MACHINE_ENV.KEHIKOT_QUEUE_DIR, 'bee', 'kehikko-browser')
+    chmodSync(runner, 0o600)
+    await ask('not executable')
+    chmodSync(runner, 0o700)
     git(w, 'commit', '-qm', 'local', '--allow-empty')
     await ask('pushed commit')
     w.write('private', 'local only')

@@ -19,6 +19,7 @@ Feature: Approved Bee browser runs
     When the agent waits for "disconnected"
     Then the agent is told "Bee outcome unknown"
     And queue_status lists "disconnected" as lost
+    And the project records the lost run without a verdict and the failed run with its exit
     When "local" finishes
     Then queue_status lists "local" as passed
-    And Bee refuses shell text, bad refs, unpushed commits and dirty projects
+    And Bee refuses non-executable runners, shell text, bad refs, unpushed commits and dirty projects

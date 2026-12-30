@@ -878,7 +878,8 @@ export class Queue {
         kind: publishedKind(run.kind),
         refs: run.refs,
         epic: run.epic,
-        state: run.state === 'lost' ? 'failed' : run.state,
+        // The protocol lacks 'lost'. Supersede any earlier pass without asserting a verdict.
+        state: run.state === 'lost' ? 'cancelled' : run.state,
         queuedAt: run.queuedAt,
         startedAt: run.startedAt,
         finishedAt: run.finishedAt,
