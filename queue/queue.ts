@@ -878,7 +878,8 @@ export class Queue {
         kind: publishedKind(run.kind),
         refs: run.refs,
         epic: run.epic,
-        // The protocol lacks 'lost'. Supersede any earlier pass without asserting a verdict.
+        // Older readers still supersede an earlier pass. New readers can distinguish lost work.
+        ...(run.state === 'lost' ? { outcomeUnknown: true } : {}),
         state: run.state === 'lost' ? 'cancelled' : run.state,
         queuedAt: run.queuedAt,
         startedAt: run.startedAt,
