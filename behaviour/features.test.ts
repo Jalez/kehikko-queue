@@ -1,3 +1,4 @@
+import { beeSteps } from './steps-bee.ts'
 import { limits } from './steps-limits.ts'
 import { afterAll, describe, test } from 'bun:test'
 import { readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -22,7 +23,7 @@ const features = readdirSync(import.meta.dir)
 
 runFeatures({
   features,
-  steps: [...steps, ...kehikotSteps, ...limits],
+  steps: [...beeSteps, ...steps, ...kehikotSteps, ...limits],
   world: async () => new QueueWorld(),
   runner: { describe, test },
   timeout: 90_000,

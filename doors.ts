@@ -1,3 +1,4 @@
+import { beeCommand, beeEnv, recipe } from './queue/bee.ts'
 import { join } from 'node:path'
 import { loginEnv, withLogin } from './bin/tool-env.ts'
 
@@ -278,6 +279,8 @@ export function tools() {
       inputSchema: {
         type: 'object',
         properties: {
+          recipe: { type: 'string', enum: [recipe], description: 'Instead of command, use the approved Bee browser runner with sha and clean project root cwd. No automatic fallback.' },
+          sha: { type: 'string', description: 'Full pushed lowercase HEAD commit for recipe.' },
           command: {
             description: 'What to run: an array of words (["bun", "test"]), run as is, or one line for the person\'s login shell ("bun run typecheck && bun test").',
             anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
@@ -298,9 +301,8 @@ export function tools() {
           },
           ...PLACE_ARGS,
         },
-        required: ['command'],
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     {
       name: 'queue_status',
@@ -546,7 +548,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     })
     if (refused) throw new Error(refused)
     const run = q.get(id)
-    return `Cancelled ${id}.${run?.cancelledBy ? ` ${run.why} The session that asked for it is told.` : ''}`
+    return `Cancelled ${id}.${run?.cancelledBy ? ` ${run.why} The session that asked for it is told.` : run?.bee && run.startedAt !== null ? ` ${run.why}` : ''}`
   }
 
   /* 0.6.0's tool, gone with the Inbox asking about results. A session that still calls it is told so, not refused. */
@@ -565,12 +567,16 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     }
     const cwd = cwdOf(args.cwd ?? project ?? undefined)
     if (!cwd.ok) throw new Error(args.cwd === undefined && !project ? `${DOOR_PLACE_SAYS.unplaced} Or pass cwd: the folder to run it in.` : cwd.why)
-    const argv = argvOf(args.command, process.env.SHELL || '/bin/sh')
+    const remote = args.recipe !== undefined || args.sha !== undefined
+    if (remote && (args.recipe !== recipe || args.command !== undefined || args.preflight !== undefined))
+      throw new Error('Bee accepts only kehikko-browser with sha, without command or preflight.')
+    const bee = remote ? beeCommand(DIR, cwd.value, args.sha)[1] : undefined
+    const argv = argvOf(bee ? ['bee', recipe, bee] : args.command, process.env.SHELL || '/bin/sh')
     if (!argv.ok) throw new Error(argv.why)
     /* The same refusal as the CLI's and the hook guard's: a slot is not for waiting in (issue #48). */
     const waits = refusalFor(argv.value)
     if (waits) throw new Error(waits)
-    const kind = kindOf(args.kind)
+    const kind = kindOf(bee ? 'e2e' : args.kind)
     if (!kind.ok) throw new Error(kind.why)
     const label = labelOf(args.label, argv.value)
     if (!label.ok) throw new Error(label.why)
@@ -579,7 +585,7 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
     const expect = expectOf(args.expect)
     if (!expect.ok) throw new Error(expect.why)
     const epic = epicOf(named.epic)
-    const env = agentEnv()
+    const env = bee ? beeEnv() : agentEnv()
     /* Is the folder ready? Said now, not after the wait (issue #28). */
     if (args.preflight !== undefined && args.preflight !== null && args.preflight !== '') {
       const pre = argvOf(args.preflight, process.env.SHELL || '/bin/sh')
@@ -587,10 +593,11 @@ async function call(name: string, args: Record<string, unknown>, query: URLSearc
       const refused = await preflightRefusal(pre.value, cwd.value, env)
       if (refused) throw new Error(refused)
     }
-    const checked = args.checks === false ? { refuse: [], warn: [] } : await checkFolder(cwd.value, env)
+    const checked = bee || args.checks === false ? { refuse: [], warn: [] } : await checkFolder(cwd.value, env)
     if (checked.refuse.length) throw new Error(['Not queued: it would fail before it did anything.', ...wouldFail(checked.refuse), 'Fix that and ask again, or pass checks: false to queue it anyway.'].join('\n'))
     const origin = place ? await originFromPlace(place, cwd.value) : await originFromCwd(cwd.value, epic, ASK.options)
     const run = q.enqueue({
+      bee,
       argv: argv.value,
       cwd: cwd.value,
       env,

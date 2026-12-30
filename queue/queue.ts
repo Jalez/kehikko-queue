@@ -1,3 +1,4 @@
+import { beeCommand, beeEnv } from './bee.ts'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -71,6 +72,7 @@ export interface Asker {
 
 
 export interface Ask {
+  bee?: string
   argv: string[]
   cwd: string
   env: Record<string, string>
@@ -118,6 +120,7 @@ export interface Run {
   refs: string[]
   epic: string | null
   project: string | null
+  bee?: string
   argv: string[]
   cwd: string
   asker: Asker
@@ -186,7 +189,7 @@ export interface QueueOptions {
   restarted?: Restarted | null
   /** How often the queue looks at the machine and its runs while one waits or runs, in ms. 0: only when asked (tests). */
   tickMs?: number
-  /** How long until `busy` can say how busy the machine is, in ms (the first look after a quiet while): nothing starts before. */
+  /** How long until `busy` can say how busy the machine is, in ms (the first look after a quiet while): only local work waits for this sample. */
   settling?(): number
   /**
    * Tell the host a restart it asked to have held may go (`go: true`), or was cancelled (protocol 2.110.0,
@@ -265,6 +268,7 @@ export const idleStopSaid = (since: number, now: number): string =>
   `Stopped: idle in its slot for ${Math.max(1, Math.round((now - since) / 60_000))} min. Its processes used almost no CPU and wrote no output, so it gave its slot to the runs waiting. Ask for it again if it still needs to run.`
 
 /** Why a run is lost, in the person's words. */
+const beeUnknown = 'Bee outcome unknown. Bee may still be running. Check the worker before submitting again.'
 export const LOST_WHY = 'Its process ended without reporting, so the queue let go of its slot.'
 
 export class Queue {
@@ -352,7 +356,7 @@ export class Queue {
     const now = this.#clock()
     for (const run of kept) {
       /* A held app restart needs no environment; an agent's run gets this module's own again. */
-      const env = run.state === 'queued' && run.kind !== 'restart' ? (this.options.restoreEnv?.(run) ?? null) : null
+      const env = run.state === 'queued' && run.kind !== 'restart' && !run.bee ? (this.options.restoreEnv?.(run) ?? null) : null
       const stale = run.state === 'queued' && run.kind === 'restart' ? staleHoldSaid(run.label, this.options.restarted) : null
       if (stale) {
         /* Kehikot restarted since it was held (issue #85): done, and its host and token are gone, so nobody is told. */
@@ -362,13 +366,13 @@ export class Queue {
       } else if (run.state === 'queued' && env) {
         this.#env.set(run.id, env)
       } else if (run.state === 'queued') {
-        Object.assign(run, { state: 'cancelled', finishedAt: now, why: 'The queue restarted before this run started. Ask for it again.' })
+        Object.assign(run, { state: 'cancelled', finishedAt: now, why: run.bee ? 'Queue restarted. Verify Bee status before resubmitting.' : 'The queue restarted before this run started. Ask for it again.' })
         this.#told(run)
       } else if (run.state === 'running') {
         const code = exitOf(exitFile(exitDir(this.options.dir), run.id))
         if (code !== null) this.#end(run, code, null, false, endedAt(exitFile(exitDir(this.options.dir), run.id)))
         else if (run.pid === null || !stillRuns(run)) {
-          Object.assign(run, { state: 'lost', finishedAt: now, why: 'Its process ended without reporting while the queue was away.' })
+          Object.assign(run, { state: 'lost', finishedAt: now, why: run.bee ? beeUnknown : 'Its process ended without reporting while the queue was away.' })
           this.#told(run)
         }
         /* Else: still running in its own group; `tick` looks for its exit file. */
@@ -439,6 +443,7 @@ export class Queue {
       epic: ask.epic,
       project: ask.project,
       argv: ask.argv,
+      ...(ask.bee ? { bee: ask.bee } : {}),
       cwd: ask.cwd,
       asker: ask.asker,
       origin: ask.origin ?? null,
@@ -513,6 +518,7 @@ export class Queue {
     if (run.state === 'running' && run.pid !== null) stopGroup(run.pid)
     /* A held app restart cancelled here: the host is told, and does not restart. */
     if (run.kind === 'restart' && run.hold) void this.options.release?.(run.hold, false).catch(() => null)
+    if (run.bee && run.state === 'running') why += ' ' + beeUnknown
     Object.assign(run, { state: 'cancelled', finishedAt: this.#clock(), why, ...(cancelledBy ? { cancelledBy } : {}) })
     this.#env.delete(run.id)
     this.#changed(run)
@@ -655,8 +661,10 @@ export class Queue {
     this.#lookAtIdle()
     this.#lookAtOvertime()
     const busy = this.options.busy()
-    while (!(this.#waiting().length && this.#settles())) {
-      const decision = decide(this.#waiting(), this.#runningSeen(), busy, this.#clock(), this.options.capacity())
+    for (;;) {
+      const waiting = this.#waiting()
+      if (!waiting.length) break
+      const decision = decide(waiting, this.#runningSeen(), busy, this.#clock(), this.options.capacity(), this.#settles())
       if (decision.start === null) break
       this.#start(this.#runs.get(decision.start)!, decision.overdue)
     }
@@ -672,7 +680,7 @@ export class Queue {
   #lookAtIdle(): void {
     const sampler = this.#sampler
     const now = this.#clock()
-    const running = this.#running().filter((run) => run.pid !== null)
+    const running = this.#running().filter((run) => run.pid !== null && !run.bee)
     for (const id of [...this.#watches.keys()]) {
       if (running.some((run) => run.id === id)) continue
       this.#watches.delete(id)
@@ -771,12 +779,14 @@ export class Queue {
       if (!existsSync(run.cwd)) throw new Error(`${run.cwd} is not there any more.`)
       /* KEHIKOT_QUEUE_RUN: a `kehikot-queue run` inside this run runs at once instead of queueing behind it. */
       /* The project's pinned tools (`mise exec --`), and what the run's log is told of its environment first (#793). */
-      const tools = withTools(run.argv, run.cwd, env)
+      const tools = run.bee
+        ? { argv: beeCommand(this.options.dir, run.cwd, run.bee), said: `Bee ${run.bee}. If interrupted, check Bee before retrying.` }
+        : withTools(run.argv, run.cwd, env)
       const log = logFile(logsDir(this.options.dir), run.id)
-      const notes = [this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
+      const notes = [run.bee ? null : this.options.envNote?.(run) ?? null, tools.said].filter((one): one is string => !!one)
       if (notes.length) appendFileSync(log, notes.map((one) => `kehikot-queue: ${one}\n`).join(''), { mode: 0o600 })
       this.#paths.set(run.id, env.PATH ?? '')
-      const started = this.#spawner.start({ argv: tools.argv, cwd: run.cwd, env: { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
+      const started = this.#spawner.start({ argv: tools.argv, cwd: run.bee ? this.options.dir : run.cwd, env: run.bee ? beeEnv() : { ...env, KEHIKOT_QUEUE_RUN: run.id }, log, exit: exitFile(exitDir(this.options.dir), run.id) })
       run.state = 'running'
       run.pid = started.pid
       if (started.group) run.group = true
@@ -799,7 +809,12 @@ export class Queue {
   }
 
   #end(run: Run, code: number | null, why: string | null, tell = true, at: number | null = null): void {
-    run.state = code === 0 ? 'passed' : 'failed'
+    const unknown = run.bee && run.state === 'running' && code !== 0 && code !== 17
+    if (unknown) {
+      why = beeUnknown
+      code = null
+    }
+    run.state = unknown ? 'lost' : code === 0 ? 'passed' : 'failed'
     run.exit = code
     run.why = why
     run.finishedAt = at ?? this.#clock()
@@ -825,7 +840,7 @@ export class Queue {
    * said in words, and the next waiting run starts at once.
    */
   #lose(run: Run): void {
-    Object.assign(run, { state: 'lost', exit: null, why: LOST_WHY, finishedAt: this.#clock() })
+    Object.assign(run, { state: 'lost', exit: null, why: run.bee ? beeUnknown : LOST_WHY, finishedAt: this.#clock() })
     capLog(logFile(logsDir(this.options.dir), run.id))
     this.#changed(run)
     this.#told(run)
@@ -863,7 +878,9 @@ export class Queue {
         kind: publishedKind(run.kind),
         refs: run.refs,
         epic: run.epic,
-        state: run.state === 'lost' ? 'failed' : run.state,
+        // Older readers still supersede an earlier pass. New readers can distinguish lost work.
+        ...(run.state === 'lost' ? { outcomeUnknown: true } : {}),
+        state: run.state === 'lost' ? 'cancelled' : run.state,
         queuedAt: run.queuedAt,
         startedAt: run.startedAt,
         finishedAt: run.finishedAt,

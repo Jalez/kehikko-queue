@@ -1,0 +1,21 @@
+#!/bin/bash
+# Forced command on Linux. No shell evaluation of the SSH request.
+set -eu
+[[ ${SSH_ORIGINAL_COMMAND-} =~ ^kehikko-browser\ ([0-9a-f]{40})$ ]] || exit 125
+sha=${BASH_REMATCH[1]}
+[[ $(cat /etc/kehikko-bee/approved-sha) == "$sha" ]] || exit 125
+
+# StartTransientUnit atomically refuses a second unit of this name.
+# No --pipe or PTY. The manager owns the service even if this waiter dies.
+status=0
+/usr/bin/systemd-run --quiet --wait --collect --unit=kehikko-browser.service \
+  --property=Type=exec --property=ExitType=cgroup --property=KillMode=control-group \
+  --property=RuntimeMaxSec=2100 --property=TimeoutStartSec=30 --property=TimeoutStopSec=15 \
+  --property=DynamicUser=yes --property=PrivateTmp=yes --property=ProtectHome=yes \
+  --property=NoNewPrivileges=yes --property=StandardOutput=journal --property=StandardError=journal \
+  /opt/bee/browser.sh "$sha" </dev/null >&2 || status=$?
+case $status in
+  0) echo passed ;;
+  17) echo failed ;;
+  *) exit 125 ;;
+esac
