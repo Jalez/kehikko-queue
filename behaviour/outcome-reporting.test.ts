@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Queue } from '../queue/queue.ts'
-import { MACHINE } from './machine.ts'
+import { tmpdir } from 'node:os'
 
 test('lost work supersedes a matching pass and stays distinct from a real cancellation', () => {
-  const dir = mkdtempSync(join(MACHINE, 'results-'))
+  using resultsDir = mkdtempDisposableSync(join(tmpdir(), 'queue-results-'))
+  const dir = resultsDir.path
   const check = { project: dir, label: 'browser', refs: ['gh#42'], kind: 'verify', epic: null }
   const now = Date.now()
   writeFileSync(join(dir, 'runs.json'), JSON.stringify({ runs: [
